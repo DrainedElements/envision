@@ -235,3 +235,7 @@ envision: PORT or HTTP_PORT is not set
 | enum with struct variants | [variant sets](#variants) |
 | stops at the first error | reports every error |
 | unknown enum value falls back to the default variant | unknown value is an error; the default applies only when unset |
+
+## License
+
+[MIT](LICENSE)
