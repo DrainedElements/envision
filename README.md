@@ -41,6 +41,8 @@ Rules:
 - A field without a `default` is required, unless it is a pointer.
 - Unexported fields and fields tagged `env:"-"` are skipped.
 
+Runnable examples for every feature are in [examples](examples).
+
 ## Tags
 
 | Tag | Meaning |

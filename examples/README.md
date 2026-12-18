@@ -1,0 +1,23 @@
+# Examples
+
+Each folder is a small program that runs as is. Run them from the repository root:
+
+```sh
+go run ./examples/basic
+PORT=9000 go run ./examples/basic
+```
+
+The comment at the top of each `main.go` lists the variables it reads and commands to try.
+
+| Example | Shows |
+|---|---|
+| [basic](basic) | Defaults, fallback names (`PORT,HTTP_PORT`), optional pointer fields, `time.Duration` |
+| [nested](nested) | `Prefix("APP")`, nested structs with `prefix`, `noprefix` for shared variables |
+| [dotenv](dotenv) | Loading `example.env`, real environment winning over the file, quotes and comments. Run from its folder |
+| [collections](collections) | Slices and maps, the default `,` separator and a custom `;` |
+| [validation](validation) | `Validate()` on a field type and on the whole struct, `oneof` |
+| [custom-parser](custom-parser) | `envision.Parser` for plain seconds and `*url.URL` |
+| [custom-types](custom-types) | Types with `UnmarshalText`: `slog.Level`, `netip.Addr` and your own enum |
+| [variants](variants) | `MODE` picking local, S3 or GCS storage config |
+| [rename-all](rename-all) | `RenameAll(KebabCase)`: reading `myapp-max-conns` instead of `MYAPP_MAX_CONNS` |
+| [error-report](error-report) | Every error reported at once. Fails on purpose until you set the variables |

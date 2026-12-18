@@ -1,0 +1,48 @@
+// Validation: Validate() methods on a field type and on the whole struct, plus oneof.
+//
+//	go run ./examples/validation
+//	PORT=70000 go run ./examples/validation        // field check fails
+//	ADMIN=mallory go run ./examples/validation     // struct check fails
+//	ENV=staging go run ./examples/validation       // oneof fails
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+
+	"github.com/DrainedElements/envision"
+)
+
+type Port int
+
+func (p Port) Validate() error {
+	if p < 1 || p > 65535 {
+		return fmt.Errorf("%d is not a valid port", p)
+	}
+	return nil
+}
+
+type Config struct {
+	Port  Port     `default:"8080"`
+	Env   string   `oneof:"dev,prod" default:"dev"`
+	Admin string   `default:"alice"`
+	Users []string `default:"alice,bob"`
+}
+
+// Validate checks rules that span several fields. It runs only when every field loaded.
+func (c Config) Validate() error {
+	if !slices.Contains(c.Users, c.Admin) {
+		return errors.New("ADMIN must be one of USERS")
+	}
+	return nil
+}
+
+func main() {
+	cfg, err := envision.Load[Config]()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%+v\n", cfg)
+}
