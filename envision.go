@@ -1,0 +1,525 @@
+// Package envision loads environment variables into a struct, using reflection and struct tags.
+//
+//	type Config struct {
+//		Port    int           `env:"PORT,HTTP_PORT" default:"8080"`
+//		Hosts   []string      `sep:";"`
+//		DB      DBConfig      `prefix:"DB"`
+//		Mode    string        `oneof:"dev,prod" default:"dev"`
+//		Timeout time.Duration `default:"5s"`
+//		Token   *string       // optional: nil when unset
+//	}
+//
+//	cfg, err := envision.Load[Config](envision.Prefix("APP"), envision.Dotenv(".env"))
+//
+// Tags:
+//
+//	env      variable names, comma separated; later names are fallbacks. "-" skips the field.
+//	         Without it the field name is used in SCREAMING_SNAKE_CASE (DatabaseURL -> DATABASE_URL).
+//	default  value used when no variable is set. Parsed like a real value.
+//	sep      separator for slices and maps (default ","). Maps use key=value entries.
+//	prefix   on a nested struct field: prefix added to every variable inside it.
+//	noprefix "true" ignores all outer prefixes for this field.
+//	oneof    comma separated list of allowed raw values.
+//	parse    name of a function registered with Parser; it parses the raw value instead.
+//	variant  on a pointer-to-struct field: names that select it (see Variants).
+//
+// Variants: a struct whose fields carry `variant` tags is a choice between those fields.
+// The field holding it reads one variable (env and default work as usual), and only the
+// matching variant is loaded; the others stay nil. Matching ignores case.
+//
+//	type Mode struct {
+//		Prod *ProdConfig `variant:"production,prod"`
+//		Dev  *DevConfig  `variant:"development,dev" prefix:"DEV"`
+//	}
+//	type Config struct {
+//		Mode Mode `env:"MODE" default:"dev"` // MODE=prod loads Prod, Dev stays nil
+//	}
+//
+// RenameAll changes the case of every whole variable name, prefixes and env tags included:
+// with RenameAll(KebabCase), Prefix("APP") and field DatabaseURL read app-database-url.
+//
+// A field without a default must be set, unless it is a pointer. Types implementing
+// encoding.TextUnmarshaler parse themselves. Any field or struct with a Validate() error
+// method is validated after loading. Load reports every problem at once, not just the first.
+package envision
+
+import (
+	"encoding"
+	"errors"
+	"fmt"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Validator is implemented by fields or structs that check themselves after loading.
+type Validator interface {
+	Validate() error
+}
+
+// Option configures Load.
+type Option func(*loader)
+
+// Prefix is put in front of every variable name, joined with "_".
+func Prefix(p string) Option { return func(l *loader) { l.prefix = p } }
+
+// Dotenv reads a .env file. Real environment variables win over its values.
+func Dotenv(path string) Option { return func(l *loader) { l.dotenv = path } }
+
+// RenameAll writes every variable name in the given case.
+func RenameAll(c Case) Option { return func(l *loader) { l.rename = c } }
+
+// Case joins the words of a variable name.
+type Case func(words []string) string
+
+func joinCase(sep string, word func(string) string) Case {
+	return func(words []string) string {
+		out := make([]string, len(words))
+		for i, w := range words {
+			out[i] = word(w)
+		}
+		return strings.Join(out, sep)
+	}
+}
+
+func title(w string) string {
+	r := []rune(strings.ToLower(w))
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
+}
+
+var (
+	SnakeCase               = joinCase("_", strings.ToLower) // app_database_url
+	ScreamingSnakeCase      = joinCase("_", strings.ToUpper) // APP_DATABASE_URL
+	KebabCase               = joinCase("-", strings.ToLower) // app-database-url
+	ScreamingKebabCase      = joinCase("-", strings.ToUpper) // APP-DATABASE-URL
+	LowerCase               = joinCase("", strings.ToLower)  // appdatabaseurl
+	UpperCase               = joinCase("", strings.ToUpper)  // APPDATABASEURL
+	PascalCase              = joinCase("", title)            // AppDatabaseUrl
+	CamelCase          Case = func(words []string) string {  // appDatabaseUrl
+		s := PascalCase(words)
+		if s == "" {
+			return s
+		}
+		r := []rune(s)
+		r[0] = unicode.ToLower(r[0])
+		return string(r)
+	}
+)
+
+// Parser registers fn under name, for fields tagged parse:"name". The field's type must be
+// T or *T. Use it for types you do not own or formats the defaults do not read:
+//
+//	envision.Parser("seconds", func(s string) (time.Duration, error) {
+//		n, err := strconv.Atoi(s)
+//		return time.Duration(n) * time.Second, err
+//	})
+func Parser[T any](name string, fn func(string) (T, error)) Option {
+	return func(l *loader) {
+		if l.parsers == nil {
+			l.parsers = map[string]parser{}
+		}
+		l.parsers[name] = parser{typ: reflect.TypeFor[T](), fn: func(s string) (reflect.Value, error) {
+			t, err := fn(s)
+			return reflect.ValueOf(&t).Elem(), err
+		}}
+	}
+}
+
+type parser struct {
+	typ reflect.Type
+	fn  func(string) (reflect.Value, error)
+}
+
+// set parses raw into v, wrapping the result in a pointer when v is *T.
+func (p parser) set(v reflect.Value, raw string) error {
+	x, err := p.fn(raw)
+	if err != nil {
+		return err
+	}
+	if v.Type() != p.typ {
+		ptr := reflect.New(p.typ)
+		ptr.Elem().Set(x)
+		x = ptr
+	}
+	v.Set(x)
+	return nil
+}
+
+type loader struct {
+	prefix  string
+	rename  Case
+	parsers map[string]parser
+	dotenv  string
+	file    map[string]string
+	errs    []error
+}
+
+// Load fills a T from the environment. T must be a struct.
+func Load[T any](opts ...Option) (T, error) {
+	var t, zero T
+	l := &loader{}
+	for _, o := range opts {
+		o(l)
+	}
+	if l.dotenv != "" {
+		f, err := readDotenv(l.dotenv)
+		if err != nil {
+			return zero, err
+		}
+		l.file = f
+	}
+	v := reflect.ValueOf(&t).Elem()
+	if v.Kind() != reflect.Struct {
+		return zero, fmt.Errorf("envision: Load needs a struct type, got %s", v.Type())
+	}
+	if isVariantSet(v.Type()) {
+		return zero, fmt.Errorf("envision: variant set %s must be a field, it needs a variable to select with", v.Type())
+	}
+	l.loadStruct(v, l.prefix)
+	if err := errors.Join(l.errs...); err != nil {
+		return zero, err
+	}
+	return t, nil
+}
+
+// MustLoad is Load that panics on error.
+func MustLoad[T any](opts ...Option) T {
+	t, err := Load[T](opts...)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func (l *loader) lookup(key string) (string, bool) {
+	if v, ok := os.LookupEnv(key); ok {
+		return v, true
+	}
+	v, ok := l.file[key]
+	return v, ok
+}
+
+var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+
+func (l *loader) loadStruct(v reflect.Value, prefix string) {
+	before := len(l.errs)
+	t := v.Type()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() || f.Tag.Get("env") == "-" {
+			continue
+		}
+		pre := prefix
+		if f.Tag.Get("noprefix") == "true" {
+			pre = ""
+		}
+		fv := v.Field(i)
+		if f.Type.Kind() == reflect.Struct && isVariantSet(f.Type) {
+			l.loadVariant(f, fv, pre)
+			continue
+		}
+		if f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler) {
+			l.loadStruct(fv, join(pre, f.Tag.Get("prefix")))
+			continue
+		}
+		// A *Struct would otherwise be looked up as one variable and silently stay nil.
+		if _, custom := f.Tag.Lookup("parse"); !custom && f.Type.Kind() == reflect.Pointer &&
+			f.Type.Elem().Kind() == reflect.Struct && !f.Type.Implements(textUnmarshaler) {
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)", f.Name, f.Type))
+			continue
+		}
+		l.loadField(f, fv, pre)
+	}
+	// Only validate a struct whose own fields loaded, so its Validate never sees half-filled data.
+	if len(l.errs) == before {
+		if err := validate(v); err != nil {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", t, err))
+		}
+	}
+}
+
+// lookupField finds the raw value of f from its variable names, then its default.
+// ok is false when neither exists; keys are the names it tried.
+func (l *loader) lookupField(f reflect.StructField, prefix string) (key, raw string, keys []string, ok bool) {
+	// Empty names (env:"X,") are skipped, so a stray comma cannot make the field read the bare prefix.
+	var names []string
+	for _, n := range strings.Split(f.Tag.Get("env"), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		names = []string{screamingSnake(f.Name)}
+	}
+	keys = make([]string, len(names))
+	for i, n := range names {
+		keys[i] = join(prefix, n)
+		if l.rename != nil {
+			keys[i] = l.rename(splitWords(keys[i]))
+		}
+	}
+	for _, k := range keys {
+		if raw, ok = l.lookup(k); ok {
+			return k, raw, keys, true
+		}
+	}
+	if def, ok := f.Tag.Lookup("default"); ok {
+		return keys[0] + " (default)", def, keys, true
+	}
+	return "", "", keys, false
+}
+
+func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string) {
+	// Check the parse tag before lookup, so a misconfigured field fails even when unset.
+	var p *parser
+	if name, ok := f.Tag.Lookup("parse"); ok {
+		pp, found := l.parsers[name]
+		switch {
+		case !found:
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: no parser %q, register it with envision.Parser", f.Name, name))
+			return
+		case pp.typ != v.Type() && (v.Kind() != reflect.Pointer || pp.typ != v.Type().Elem()):
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: parser %q returns %s, field is %s", f.Name, name, pp.typ, v.Type()))
+			return
+		}
+		p = &pp
+	}
+
+	key, raw, keys, ok := l.lookupField(f, prefix)
+	if !ok {
+		if v.Kind() != reflect.Pointer {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(keys, " or ")))
+		}
+		return
+	}
+
+	if oneof, ok := f.Tag.Lookup("oneof"); ok && !slices.Contains(strings.Split(oneof, ","), raw) {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: %q is not one of %s", key, raw, oneof))
+		return
+	}
+	sep := ","
+	if s, ok := f.Tag.Lookup("sep"); ok {
+		sep = s
+	}
+	var err error
+	if p != nil {
+		err = p.set(v, raw)
+	} else {
+		err = setValue(v, raw, sep)
+	}
+	if err != nil {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+		return
+	}
+	if err := validate(v); err != nil {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+	}
+}
+
+func isVariantSet(t reflect.Type) bool {
+	for i := range t.NumField() {
+		if _, ok := t.Field(i).Tag.Lookup("variant"); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// loadVariant reads the selecting variable for f and loads only the matching variant field of v.
+func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix string) {
+	key, raw, keys, ok := l.lookupField(f, prefix)
+	if !ok {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(keys, " or ")))
+		return
+	}
+	prefix = join(prefix, f.Tag.Get("prefix"))
+	t := v.Type()
+	var options []string
+	for i := range t.NumField() {
+		vf := t.Field(i)
+		names, isVariant := vf.Tag.Lookup("variant")
+		if !isVariant {
+			continue
+		}
+		if vf.Type.Kind() != reflect.Pointer || vf.Type.Elem().Kind() != reflect.Struct {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant field must be a pointer to a struct", t, vf.Name))
+			return
+		}
+		if names == "" {
+			names = vf.Name
+		}
+		for _, n := range strings.Split(names, ",") {
+			n = strings.TrimSpace(n)
+			options = append(options, n)
+			if !strings.EqualFold(n, raw) {
+				continue
+			}
+			before := len(l.errs)
+			p := reflect.New(vf.Type.Elem())
+			l.loadStruct(p.Elem(), join(prefix, vf.Tag.Get("prefix")))
+			v.Field(i).Set(p)
+			if len(l.errs) == before {
+				if err := validate(v); err != nil {
+					l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+				}
+			}
+			return
+		}
+	}
+	l.errs = append(l.errs, fmt.Errorf("envision: %s: %q matches no variant of %s", key, raw, strings.Join(options, ", ")))
+}
+
+func validate(v reflect.Value) error {
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if x, ok := v.Addr().Interface().(Validator); ok {
+		return x.Validate()
+	}
+	return nil
+}
+
+var durationType = reflect.TypeFor[time.Duration]()
+
+func setValue(v reflect.Value, raw, sep string) error {
+	if v.Kind() == reflect.Pointer {
+		p := reflect.New(v.Type().Elem())
+		if err := setValue(p.Elem(), raw, sep); err != nil {
+			return err
+		}
+		v.Set(p)
+		return nil
+	}
+	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
+		return u.UnmarshalText([]byte(raw))
+	}
+	if v.Type() == durationType {
+		d, err := time.ParseDuration(raw)
+		v.SetInt(int64(d))
+		return err
+	}
+
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(raw)
+	case reflect.Bool:
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return err
+		}
+		v.SetBool(b)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(raw, 10, v.Type().Bits())
+		if err != nil {
+			return err
+		}
+		v.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := strconv.ParseUint(raw, 10, v.Type().Bits())
+		if err != nil {
+			return err
+		}
+		v.SetUint(n)
+	case reflect.Float32, reflect.Float64:
+		n, err := strconv.ParseFloat(raw, v.Type().Bits())
+		if err != nil {
+			return err
+		}
+		v.SetFloat(n)
+	case reflect.Slice:
+		items, err := splitList(raw, sep)
+		if err != nil {
+			return err
+		}
+		s := reflect.MakeSlice(v.Type(), len(items), len(items))
+		for i, item := range items {
+			if err := setValue(s.Index(i), item, sep); err != nil {
+				return fmt.Errorf("item %d: %w", i, err)
+			}
+		}
+		v.Set(s)
+	case reflect.Map:
+		items, err := splitList(raw, sep)
+		if err != nil {
+			return err
+		}
+		m := reflect.MakeMapWithSize(v.Type(), len(items))
+		for _, item := range items {
+			ks, vs, ok := strings.Cut(item, "=")
+			if !ok {
+				return fmt.Errorf("map entry %q has no '='", item)
+			}
+			k := reflect.New(v.Type().Key()).Elem()
+			if err := setValue(k, strings.TrimSpace(ks), sep); err != nil {
+				return fmt.Errorf("key %q: %w", ks, err)
+			}
+			val := reflect.New(v.Type().Elem()).Elem()
+			if err := setValue(val, strings.TrimSpace(vs), sep); err != nil {
+				return fmt.Errorf("value for %q: %w", ks, err)
+			}
+			m.SetMapIndex(k, val)
+		}
+		v.Set(m)
+	default:
+		return fmt.Errorf("unsupported type %s", v.Type())
+	}
+	return nil
+}
+
+// splitList splits on sep and trims items. An empty string is an empty list; an empty item is an error.
+func splitList(raw, sep string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	items := strings.Split(raw, sep)
+	for i, item := range items {
+		items[i] = strings.TrimSpace(item)
+		if items[i] == "" {
+			return nil, fmt.Errorf("empty item at position %d", i)
+		}
+	}
+	return items, nil
+}
+
+func join(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "_" + b
+}
+
+// screamingSnake turns DatabaseURL into DATABASE_URL and HTTPPort into HTTP_PORT.
+func screamingSnake(s string) string { return ScreamingSnakeCase(splitWords(s)) }
+
+// splitWords splits on anything that is not a letter or digit, and on case changes:
+// "APP_DB_DatabaseURL" gives [APP DB Database URL].
+func splitWords(s string) []string {
+	var words []string
+	var cur []rune
+	r := []rune(s)
+	for i, c := range r {
+		if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+			if len(cur) > 0 {
+				words, cur = append(words, string(cur)), nil
+			}
+			continue
+		}
+		if len(cur) > 0 && unicode.IsUpper(c) &&
+			(unicode.IsLower(r[i-1]) || unicode.IsDigit(r[i-1]) || (i+1 < len(r) && unicode.IsLower(r[i+1]))) {
+			words, cur = append(words, string(cur)), nil
+		}
+		cur = append(cur, c)
+	}
+	if len(cur) > 0 {
+		words = append(words, string(cur))
+	}
+	return words
+}
