@@ -315,6 +315,15 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		l.errs = append(l.errs, fmt.Errorf("envision: field %s: unsupported type %s", f.Name, v.Type()))
 		return
 	}
+	sep := ","
+	if s, ok := f.Tag.Lookup("sep"); ok {
+		if s == "" {
+			// strings.Split with "" cuts after every character.
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: sep must not be empty", f.Name))
+			return
+		}
+		sep = s
+	}
 
 	key, raw, keys, ok := l.lookupField(f, prefix)
 	if !ok {
@@ -324,13 +333,20 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		return
 	}
 
-	if oneof, ok := f.Tag.Lookup("oneof"); ok && !slices.Contains(strings.Split(oneof, ","), raw) {
-		l.errs = append(l.errs, fmt.Errorf("envision: %s: value is not one of %s", key, oneof))
-		return
-	}
-	sep := ","
-	if s, ok := f.Tag.Lookup("sep"); ok {
-		sep = s
+	if oneof, ok := f.Tag.Lookup("oneof"); ok {
+		allowed := strings.Split(oneof, ",")
+		if isList(v.Type()) {
+			items, _ := splitList(raw, sep) // a bad list is reported by setValue below
+			for i, item := range items {
+				if !slices.Contains(allowed, item) {
+					l.errs = append(l.errs, fmt.Errorf("envision: %s: item %d is not one of %s", key, i, oneof))
+					return
+				}
+			}
+		} else if !slices.Contains(allowed, raw) {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s: value is not one of %s", key, oneof))
+			return
+		}
 	}
 	var err error
 	if p != nil {
@@ -479,6 +495,10 @@ func setValue(v reflect.Value, raw, sep string) error {
 		}
 		v.SetFloat(n)
 	case reflect.Slice:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			v.SetBytes([]byte(raw)) // []byte holds the text as is, like a key or secret, not a list of numbers
+			return nil
+		}
 		items, err := splitList(raw, sep)
 		if err != nil {
 			return err
@@ -549,12 +569,32 @@ func supported(t reflect.Type) bool {
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
 		reflect.Float32, reflect.Float64:
 		return true
-	case reflect.Pointer, reflect.Slice:
+	case reflect.Pointer:
 		return supported(t.Elem())
+	case reflect.Slice:
+		return t.Elem().Kind() == reflect.Uint8 || (supported(t.Elem()) && !isList(t.Elem()) && !isMap(t.Elem()))
 	case reflect.Map:
-		return supported(t.Key()) && supported(t.Elem())
+		return supported(t.Key()) && !isList(t.Key()) && !isMap(t.Key()) &&
+			supported(t.Elem()) && !isList(t.Elem()) && !isMap(t.Elem())
 	}
 	return false
+}
+
+// isList reports a type parsed by splitting on sep: a slice, except []byte and types with
+// UnmarshalText. Inside another collection it would be split with the same separator again
+// and never hold more than one item, so supported rejects that.
+func isList(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8 && !reflect.PointerTo(t).Implements(textUnmarshaler)
+}
+
+func isMap(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Map && !reflect.PointerTo(t).Implements(textUnmarshaler)
 }
 
 // splitList splits on sep and trims items. An empty string is an empty list; an empty item is an error.
@@ -572,11 +612,13 @@ func splitList(raw, sep string) ([]string, error) {
 	return items, nil
 }
 
+// join links name parts with one "_". Underscores where they meet are trimmed, so Prefix("APP_")
+// (the caarlos0/env habit) reads APP_PORT like Prefix("APP"), not APP__PORT.
 func join(a, b string) string {
 	if a == "" || b == "" {
 		return a + b
 	}
-	return a + "_" + b
+	return strings.TrimRight(a, "_") + "_" + strings.TrimLeft(b, "_")
 }
 
 // screamingSnake turns DatabaseURL into DATABASE_URL and HTTPPort into HTTP_PORT.

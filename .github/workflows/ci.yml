@@ -24,3 +24,12 @@ jobs:
           go-version: ${{ matrix.go }}
       - run: go vet ./...
       - run: go test -race ./...
+      - name: Run examples
+        run: |
+          for d in examples/*/; do
+            if [ "$d" = examples/error-report/ ]; then
+              (cd "$d" && ! go run .) # fails on purpose; it must keep failing
+            else
+              (cd "$d" && go run .)
+            fi
+          done

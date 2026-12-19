@@ -3,6 +3,7 @@ package envision
 import (
 	"errors"
 	"log/slog"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -399,7 +400,7 @@ func TestUnsupportedTypeWhenUnset(t *testing.T) {
 	_, err := Load[struct {
 		C  *chan int
 		F  func()
-		OK *[]map[string]time.Duration
+		OK *map[string][]byte // []byte values are bytes, not a nested list
 	}]()
 	if err == nil || !strings.Contains(err.Error(), "field C: unsupported type *chan int") ||
 		!strings.Contains(err.Error(), "field F: unsupported type func()") || strings.Contains(err.Error(), "OK") {
@@ -483,5 +484,111 @@ func TestRealEnvBeatsDotenvForFallbackNames(t *testing.T) {
 	}](Dotenv(path))
 	if err != nil || cfg.Port != 2222 || cfg.Host != "file-host" {
 		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
+// Second audit fix 1: a prefix written with a trailing underscore reads the same names.
+func TestPrefixTrailingUnderscore(t *testing.T) {
+	t.Setenv("APP_DB_HOST", "h")
+	t.Setenv("APP_DB_PORT", "9000")
+	cfg, err := Load[struct {
+		DB dbConfig `prefix:"DB_"`
+	}](Prefix("APP_"))
+	if err != nil || cfg.DB.Host != "h" || cfg.DB.Port != 9000 {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
+// Second audit fix 2: []byte holds the text as is.
+func TestByteSlice(t *testing.T) {
+	t.Setenv("KEY", "123")
+	t.Setenv("KEYS", "a=s3cret,b=456")
+	t.Setenv("ADDR", "10.0.0.1") // net.IP is a []byte with UnmarshalText: it still parses as an IP
+	cfg, err := Load[struct {
+		Key  []byte
+		Keys map[string][]byte
+		Addr net.IP
+	}]()
+	if err != nil || string(cfg.Key) != "123" || string(cfg.Keys["a"]) != "s3cret" || string(cfg.Keys["b"]) != "456" ||
+		!cfg.Addr.Equal(net.ParseIP("10.0.0.1")) {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
+type csv []string
+
+func (c *csv) UnmarshalText(b []byte) error { *c = strings.Split(string(b), "|"); return nil }
+
+// Second audit fix 3: collections inside collections are rejected, even when unset.
+func TestNestedCollectionsRejected(t *testing.T) {
+	_, err := Load[struct {
+		A [][]string
+		B map[string][]int
+		C []map[string]int
+		D *[]*[]string
+	}]()
+	for _, f := range []string{"A", "B", "C", "D"} {
+		if err == nil || !strings.Contains(err.Error(), "field "+f+": unsupported type") {
+			t.Errorf("field %s: got %v", f, err)
+		}
+	}
+
+	// A slice type that parses itself is a single value, so it may sit inside a collection.
+	t.Setenv("GROUPS", "a|b,c")
+	cfg, err := Load[struct{ Groups []csv }]()
+	if err != nil || len(cfg.Groups) != 2 || len(cfg.Groups[0]) != 2 {
+		t.Errorf("self-parsing slice: got %+v, %v", cfg, err)
+	}
+}
+
+// Second audit fix 4: an empty sep is a setup error, even when unset.
+func TestEmptySep(t *testing.T) {
+	_, err := Load[struct {
+		H []string `sep:""`
+	}]()
+	if err == nil || !strings.Contains(err.Error(), "field H: sep must not be empty") {
+		t.Errorf("got %v", err)
+	}
+}
+
+type checkedMode struct {
+	Prod *prodConfig `variant:"prod"`
+}
+
+func (checkedMode) Validate() error { return errors.New("mode check failed") }
+
+// Second audit fix 5: rules that had no test.
+func TestUntestedRules(t *testing.T) {
+	t.Setenv("V", "a,,b")
+	if _, err := Load[struct{ V []string }](); err == nil || !strings.Contains(err.Error(), "V: empty item at position 1") {
+		t.Errorf("empty item: got %v", err)
+	}
+
+	if _, err := readDotenv(writeFile(t, "GOOD=1\nBROKEN\n")); err == nil || !strings.Contains(err.Error(), ":2: missing '='") {
+		t.Errorf("dotenv without '=': got %v", err)
+	}
+
+	t.Setenv("MODE", "prod")
+	t.Setenv("URL", "u")
+	if _, err := Load[struct {
+		Mode checkedMode `env:"MODE"`
+	}](); err == nil || !strings.Contains(err.Error(), "MODE: mode check failed") {
+		t.Errorf("variant set Validate: got %v", err)
+	}
+}
+
+// Second audit fix 6: oneof checks each item of a slice.
+func TestOneofSlice(t *testing.T) {
+	type cfg struct {
+		Roles *[]string `oneof:"admin,user"`
+	}
+	t.Setenv("ROLES", "admin, user")
+	c, err := Load[cfg]()
+	if err != nil || c.Roles == nil || len(*c.Roles) != 2 {
+		t.Errorf("valid: got %+v, %v", c, err)
+	}
+	t.Setenv("ROLES", "admin,root")
+	if _, err := Load[cfg](); err == nil || !strings.Contains(err.Error(), "ROLES: item 1 is not one of admin,user") {
+		t.Errorf("invalid: got %v", err)
 	}
 }

@@ -52,7 +52,7 @@ Runnable examples for every feature are in [examples](examples).
 | `sep:";"` | Separator for slices and maps (default `,`). |
 | `prefix:"DB"` | On a nested struct: prefix for every variable inside it. |
 | `noprefix:"true"` | Ignore all outer prefixes for this field. |
-| `oneof:"a,b"` | Allowed raw values. |
+| `oneof:"a,b"` | Allowed values. On a slice, each item is checked. |
 | `parse:"name"` | Parse with a function registered by `envision.Parser`. See [Custom parsers](#custom-parsers). |
 | `variant:"prod,production"` | Names that select a variant. See [Variants](#variants). |
 
@@ -70,7 +70,7 @@ cfg, err := envision.Load[Config](
 ### Prefix
 
 Joined to every name with `_`. Nested `prefix` tags add to it: `Prefix("APP")` plus `prefix:"DB"`
-reads `APP_DB_HOST`.
+reads `APP_DB_HOST`. A trailing underscore is fine: `Prefix("APP_")` reads the same names.
 
 ### RenameAll
 
@@ -143,11 +143,15 @@ on it is an error instead of being silently ignored.
 - pointers: optional, `nil` when unset
 - slices: `a,b,c`
 - maps: `k1=v1,k2=v2`
+- `[]byte`: the text as is, for keys and secrets (not a list of numbers)
 - nested structs
 - anything implementing `encoding.TextUnmarshaler`: `netip.Addr`, `time.Time`, `slog.Level`, your own types
 
 Items in slices and maps are trimmed. An empty item (`a,,b`) is an error; an empty variable gives
-an empty slice or map.
+an empty slice or map. `sep:""` is an error.
+
+Collections inside collections (`[][]string`, `map[string][]int`) are not supported: the inner
+level would be split with the same separator. Use a type with `UnmarshalText` for the items instead.
 
 ## Custom parsers
 
@@ -260,7 +264,7 @@ if errors.As(err, &parseErr) { … }
 Errors from your own `Validate` methods are shown as they are, so keep values out of those.
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
-unregistered parser, or a variant field that is not a pointer to a struct.
+unregistered parser, an empty `sep`, or a variant field that is not a pointer to a struct.
 
 ## Coming from envoke
 
