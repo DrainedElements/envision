@@ -334,7 +334,10 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		f := t.Field(i)
 		// Embedded structs load even when their type is unexported, as with encoding/json.
 		embedded := f.Anonymous && f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler)
-		if (!f.IsExported() && !embedded) || f.Tag.Get("env") == "-" {
+		// A *Struct would be looked up as one variable and silently stay nil, so it is an error below.
+		// Embedded, it is not skipped even when its type is unexported, or its fields would never load.
+		structPtr := f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct && !f.Type.Implements(textUnmarshaler)
+		if (!f.IsExported() && !embedded && !(f.Anonymous && structPtr)) || f.Tag.Get("env") == "-" {
 			continue
 		}
 		if l.notTrue(f, "noprefix", "file") {
@@ -364,9 +367,7 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 			}
 			continue
 		}
-		// A *Struct would otherwise be looked up as one variable and silently stay nil.
-		if f.Type.Kind() == reflect.Pointer &&
-			f.Type.Elem().Kind() == reflect.Struct && !f.Type.Implements(textUnmarshaler) {
+		if structPtr {
 			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)", f.Name, f.Type))
 			continue
 		}

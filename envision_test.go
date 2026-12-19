@@ -213,6 +213,11 @@ func TestPointerToStructIsAnError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "field DB: nested struct must be a value") {
 		t.Errorf("got %v", err)
 	}
+	// Embedded with an unexported type, it must fail too, not be skipped as an unexported field.
+	_, err = Load[struct{ *dbConfig }]()
+	if err == nil || !strings.Contains(err.Error(), "field dbConfig: nested struct must be a value") {
+		t.Errorf("unexported embedded: got %v", err)
+	}
 
 	// Exempt: pointers to self-parsing types and fields with a custom parser.
 	t.Setenv("WHEN", "2026-01-02T03:04:05Z")
