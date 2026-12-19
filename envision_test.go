@@ -705,6 +705,49 @@ func TestValidateItemsOrderAndChanges(t *testing.T) {
 	}
 }
 
+// A variable two fields read the same way is listed once; entries that differ both stay.
+func TestUsageSharedVariable(t *testing.T) {
+	type cfg struct {
+		DB     struct{ Host string } `prefix:"DB"`
+		DBHost string
+		Port   int    `env:"PORT" default:"1"`
+		Port2  string `env:"PORT"`
+	}
+	vars, err := Usage[cfg]()
+	var names []string
+	for _, v := range vars {
+		names = append(names, v.Names[0])
+	}
+	if err != nil || !slices.Equal(names, []string{"DB_HOST", "PORT", "PORT"}) {
+		t.Errorf("got %v, %v", names, err)
+	}
+
+	// Shared by two variants: one entry naming both. Also read outside any variant: always needed.
+	type s3 struct{ Bucket string }
+	type gcs struct{ Bucket, Project string }
+	type storage struct {
+		S3  *s3  `variant:"s3"`
+		GCS *gcs `variant:"gcs"`
+	}
+	got := func(vars []Var) (out []string) {
+		for _, v := range vars {
+			out = append(out, v.Names[0]+"["+v.Variant+"]")
+		}
+		return out
+	}
+	vars, err = Usage[struct{ Storage storage }]()
+	if want := []string{"STORAGE[]", "BUCKET[s3 or gcs]", "PROJECT[gcs]"}; err != nil || !slices.Equal(got(vars), want) {
+		t.Errorf("variants: got %v, %v; want %v", got(vars), err, want)
+	}
+	vars, err = Usage[struct {
+		Storage storage
+		Bucket  string
+	}]()
+	if want := []string{"STORAGE[]", "BUCKET[]", "PROJECT[gcs]"}; err != nil || !slices.Equal(got(vars), want) {
+		t.Errorf("outside: got %v, %v; want %v", got(vars), err, want)
+	}
+}
+
 // Usage reports a bad default as Load would when the variable is unset.
 func TestUsageBadDefaults(t *testing.T) {
 	type mode struct {

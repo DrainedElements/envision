@@ -270,8 +270,10 @@ type Var struct {
 	Type       string   // the Go type of the field; for a variant selector, "one of" its values
 	Default    string   // the default value, if HasDefault
 	HasDefault bool
-	Required   bool   // no default and not a pointer
-	Variant    string // inside a variant: the names that select it, "outer > inner" when nested; else ""
+	Required   bool // no default and not a pointer
+	// Variant is set inside a variant: the names that select it, "outer > inner" when nested,
+	// "a or b" when several variants need the variable; else "".
+	Variant string
 }
 
 // Usage lists every variable a T reads, without reading any, for help text or a .env.example
@@ -422,14 +424,30 @@ func (l *loader) lookupField(f reflect.StructField, keys, fileKeys []string) (ke
 // describe records f for Usage; typ is what to show as its type.
 func (l *loader) describe(f reflect.StructField, prefix, typ string, pointer bool) {
 	def, hasDef := f.Tag.Lookup("default")
-	*l.vars = append(*l.vars, Var{
+	v := Var{
 		Names:      tried(l.keys(f, prefix)),
 		Type:       typ,
 		Default:    def,
 		HasDefault: hasDef,
 		Required:   !hasDef && !pointer,
 		Variant:    l.variant,
-	})
+	}
+	// Two fields can read one variable (a shared LOG_LEVEL, or BUCKET in two variants). List it
+	// once, so a .env written from the list repeats no key. Entries that differ in more than the
+	// variant both stay: a conflict (two types), or variants that each give their own default.
+	for i, o := range *l.vars {
+		if o.Variant = v.Variant; !reflect.DeepEqual(o, v) { // o is a copy: compare all but the variant
+			continue
+		}
+		switch p := &(*l.vars)[i].Variant; {
+		case *p == "" || v.Variant == "":
+			*p = "" // needed outside any variant, so always
+		case !slices.Contains(strings.Split(*p, " or "), v.Variant):
+			*p += " or " + v.Variant
+		}
+		return
+	}
+	*l.vars = append(*l.vars, v)
 }
 
 // tried lists names in the order lookupField tries them: each name, then its NAME_FILE.

@@ -431,10 +431,13 @@ for _, v := range vars {
 
 Each `Var` has the names tried in order, the Go type (for a variant selector, `one of` its
 values), the default (`HasDefault` tells an empty default from none), whether it is required,
-and for variables inside a variant, the names that select it. It takes the same options as
-`Load`; `Dotenv` is ignored. Mistakes in the struct are returned as errors, as `Load` would
-report them. That includes a default that does not parse, fails `oneof` or `Validate`, or names
-no variant, so a `--help` run in CI catches it before a machine with the variable unset does.
+and for variables inside a variant, the names that select it. A variable that several fields read
+the same way is listed once; when several variants need it, its label names them all
+(`s3 or gcs`). Read differently, such as with another default in each variant, it is listed once
+per variant. It takes the same options as `Load`; `Dotenv` is ignored. Mistakes in the struct
+are returned as errors, as `Load` would report them. That includes a default that does not
+parse, fails `oneof` or `Validate`, or names no variant, so a `--help` run in CI catches it
+before a machine with the variable unset does.
 
 ## Errors
 
