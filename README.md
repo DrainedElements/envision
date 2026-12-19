@@ -4,6 +4,11 @@
 
 # envision
 
+[![CI](https://github.com/DrainedElements/envision/actions/workflows/ci.yml/badge.svg)](https://github.com/DrainedElements/envision/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/DrainedElements/envision.svg)](https://pkg.go.dev/github.com/DrainedElements/envision)
+[![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Load environment variables into Go structs with struct tags. Every problem is reported at once,
 not just the first. Inspired by Rust's [envoke](https://github.com/sbr075/envoke-rs).
 
@@ -12,6 +17,23 @@ go get github.com/DrainedElements/envision
 ```
 
 Requires Go 1.26 or later. No dependencies outside the standard library.
+
+## Why envision
+
+- **Every problem at once.** A deploy with three bad variables fails once, listing all three.
+- **No secrets in errors.** Messages name the variable, never its value, even when a parser
+  would quote it.
+- **Strict by default.** A required variable that is set but empty (`DB_HOST=`) is an error,
+  not a silent `""`.
+- **Secrets from files.** `file:"true"` also accepts `NAME_FILE=/run/secrets/name`, as Docker
+  and Kubernetes deliver secrets.
+- **Easy to test.** `Source(map)` loads from a map instead of the process environment.
+- **Self-describing.** `Usage[Config]()` lists every variable with its type and default, for
+  `--help` output or a `.env.example` file.
+- **Choices between configs.** One variable (`STORAGE=s3`) selects which struct is loaded; see
+  [Variants](#variants).
+- **Names you would write.** `OAuthToken` reads `OAUTH_TOKEN`, not `O_AUTH_TOKEN`.
+- **`.env` files built in**, with the real environment always winning.
 
 ## Quick start
 
@@ -50,7 +72,8 @@ Rules:
   one (`XAxis` → `XAXIS`), and a plural of an acronym ending in I or A in the middle of a name splits
   as "Is"/"As" (`URIsAllowed` → `UR_IS_ALLOWED`; at the end, `RedirectURIs` → `REDIRECT_URIS` is fine).
   Use an `env` tag when a derived name is not what you want.
-- A field without a `default` is required, unless it is a pointer.
+- A field without a `default` is required, unless it is a pointer. Required also means not empty:
+  `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty.
 - Unexported fields and fields tagged `env:"-"` are skipped.
 
 Runnable examples for every feature are in [examples](examples).
@@ -67,6 +90,7 @@ Runnable examples for every feature are in [examples](examples).
 | `oneof:"a,b"` | Allowed values. On a slice, each item is checked. |
 | `parse:"name"` | Parse with a function registered by `envision.Parser`. See [Custom parsers](#custom-parsers). |
 | `variant:"prod,production"` | Names that select a variant. See [Variants](#variants). |
+| `file:"true"` | Also accept `NAME_FILE`, a path to a file holding the value. See [Secrets from files](#secrets-from-files). |
 
 ## Options
 
@@ -74,6 +98,7 @@ Runnable examples for every feature are in [examples](examples).
 cfg, err := envision.Load[Config](
     envision.Prefix("APP"),                 // APP_PORT, APP_HOSTS, …
     envision.Dotenv(".env"),                // read a .env file as well
+    envision.Source(env),                   // read a map instead of the process environment
     envision.RenameAll(envision.KebabCase), // app-port, app-hosts, …
     envision.Parser("seconds", parseSecs),  // see Custom parsers
 )
@@ -109,7 +134,7 @@ Real environment variables win; the file only fills gaps. A missing file is an e
 | in the real environment and the file | the real environment's |
 | only in the file | the file's |
 | in neither | the `default` tag; without one, a required field fails |
-| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value |
+| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value of a field that allows empty (`default:""` or a pointer) |
 
 With fallback names (`env:"PORT,HTTP_PORT"`), every name is tried in the real environment before
 any name in the file: `HTTP_PORT` set on the machine beats `PORT` in the file.
@@ -127,6 +152,38 @@ API_KEY=                    # empty: a comment right after "=" is still a commen
 
 A key that is empty or contains spaces is an error, with the line number.
 Not supported: escape sequences, multi-line values.
+
+### Source
+
+`Source` reads variables from a map instead of the process environment. Tests then need no
+`os.Setenv` or `t.Setenv`, so they can run in parallel and are not affected by your shell:
+
+```go
+cfg, err := envision.Load[Config](envision.Source(map[string]string{
+    "HOST": "example.com",
+}))
+```
+
+Variables in the process environment are ignored. A `Dotenv` file still fills in names the map lacks.
+
+## Secrets from files
+
+Docker and Kubernetes usually deliver secrets as files. With `file:"true"`, a field also accepts
+`NAME_FILE`, the path to a file holding its value:
+
+```go
+type Config struct {
+    DBPassword string `file:"true"` // DB_PASSWORD, or DB_PASSWORD_FILE=/run/secrets/db_password
+}
+```
+
+- The plain name wins when both are set.
+- A trailing newline in the file is dropped; anything else is kept as is.
+- Fallback names, prefixes and `RenameAll` apply: `env:"A,B"` accepts `A`, `A_FILE`, `B`, `B_FILE`.
+- `NAME_FILE` can be set in a `.env` file too.
+- An unreadable file is an error that names `NAME_FILE` but not the path.
+
+It is opt-in because many programs already use names like `LOG_FILE` for other things.
 
 ## Nested structs
 
@@ -147,8 +204,8 @@ type is unexported.
 
 Nested structs must be values: a `*DB` field is an error, because a pointer cannot say which
 variables belong to it. Pointers to types with `UnmarshalText` or a `parse` tag are fine.
-A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `oneof` or `sep`
-on it is an error instead of being silently ignored.
+A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `oneof`, `sep` or
+`file` on it is an error instead of being silently ignored.
 
 ## Supported types
 
@@ -161,8 +218,9 @@ on it is an error instead of being silently ignored.
 - nested structs
 - anything implementing `encoding.TextUnmarshaler`: `netip.Addr`, `time.Time`, `slog.Level`, your own types
 
-Items in slices and maps are trimmed. An empty item (`a,,b`) is an error; an empty variable gives
-an empty slice or map. `sep:""` is an error.
+Items in slices and maps are trimmed. An empty item (`a,,b`) is an error. An empty variable is an
+error for a required field, like any other; with a default or a pointer it gives an empty slice
+or map. `sep:""` is an error.
 
 Collections inside collections (`[][]string`, `map[string][]int`) are not supported: the inner
 level would be split with the same separator. Use a type with `UnmarshalText` for the items instead.
@@ -249,6 +307,23 @@ type Config struct {
 - The selecting field takes `env`, `default` and `prefix` like any other. Without a default it is required.
 - A variant set only works as a field: `Load[Mode]()` is an error, as there is no variable to select with.
 
+## Listing variables
+
+`Usage` lists every variable a struct reads, without reading any. Use it for `--help` output or to
+write a `.env.example` file:
+
+```go
+vars, err := envision.Usage[Config](envision.Prefix("APP"))
+for _, v := range vars {
+    fmt.Println(strings.Join(v.Names, " or "), v.Type, v.Required, v.Default)
+}
+```
+
+Each `Var` has the names tried in order, the Go type (for a variant selector, `one of` its
+values), the default (`HasDefault` tells an empty default from none), whether it is required,
+and for variables inside a variant, the names that select it. It takes the same options as `Load`; `Dotenv` is ignored. Mistakes in the struct are
+returned as errors, as `Load` would report them.
+
 ## Errors
 
 `Load` returns every problem at once, joined with `errors.Join`:
@@ -256,6 +331,7 @@ type Config struct {
 ```
 envision: PORT: strconv.ParseInt: invalid syntax
 envision: DB_HOST is not set
+envision: DB_USER is empty
 envision: MODE: value is not one of dev,prod
 envision: PORT or HTTP_PORT is not set
 ```
