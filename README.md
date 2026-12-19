@@ -45,6 +45,9 @@ go run .                            # envision: HOSTS is not set
 Rules:
 
 - A field without an `env` tag uses its name in SCREAMING_SNAKE_CASE: `DatabaseURL` → `DATABASE_URL`.
+  Acronyms stay whole: `OAuthToken` → `OAUTH_TOKEN`, `IPv6Addr` → `IPV6_ADDR`, `AllowedURLs` → `ALLOWED_URLS`.
+  A one-letter word at the start joins the next one (`XAxis` → `XAXIS`); use an `env` tag when a
+  derived name is not what you want.
 - A field without a `default` is required, unless it is a pointer.
 - Unexported fields and fields tagged `env:"-"` are skipped.
 

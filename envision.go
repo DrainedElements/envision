@@ -1,4 +1,6 @@
 // Package envision loads environment variables into a struct, using reflection and struct tags.
+// This is a summary; the README has the full guide with examples:
+// https://github.com/DrainedElements/envision
 //
 //	type Config struct {
 //		Port    int           `env:"PORT,HTTP_PORT" default:"8080"`
@@ -14,12 +16,13 @@
 // Tags:
 //
 //	env      variable names, comma separated; later names are fallbacks. "-" skips the field.
-//	         Without it the field name is used in SCREAMING_SNAKE_CASE (DatabaseURL -> DATABASE_URL).
-//	default  value used when no variable is set. Parsed like a real value.
+//	         Without it the field name is used in SCREAMING_SNAKE_CASE (DatabaseURL -> DATABASE_URL,
+//	         acronyms stay whole: OAuthToken -> OAUTH_TOKEN, IPv6Addr -> IPV6_ADDR).
+//	default  value used when no variable is set. Parsed and validated like a real value.
 //	sep      separator for slices and maps (default ","). Maps use key=value entries.
 //	prefix   on a nested struct field: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
-//	oneof    comma separated list of allowed raw values.
+//	oneof    comma separated list of allowed values. On a slice, each item is checked.
 //	parse    name of a function registered with Parser; it parses the raw value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
 //
@@ -39,8 +42,18 @@
 // with RenameAll(KebabCase), Prefix("APP") and field DatabaseURL read app-database-url.
 //
 // A field without a default must be set, unless it is a pointer. Types implementing
-// encoding.TextUnmarshaler parse themselves. Any field or struct with a Validate() error
-// method is validated after loading. Load reports every problem at once, not just the first.
+// encoding.TextUnmarshaler parse themselves, and []byte holds the text as is. Any field or
+// struct with a Validate() error method is validated after loading.
+//
+// With Dotenv, real environment variables always win over the file, for fallback names too.
+//
+// Errors: Load reports every problem at once, joined with errors.Join. Messages name the
+// variable but never include its value, since it may be a secret. Errors from UnmarshalText
+// methods and Parser functions are shown only as "invalid <type>"; the original stays in the
+// chain, so errors.As still finds it:
+//
+//	var parseErr *time.ParseError
+//	if errors.As(err, &parseErr) { ... }
 package envision
 
 import (
@@ -637,8 +650,11 @@ func splitWords(s string) []string {
 			}
 			continue
 		}
-		if len(cur) > 0 && unicode.IsUpper(c) &&
-			(unicode.IsLower(r[i-1]) || unicode.IsDigit(r[i-1]) || (i+1 < len(r) && unicode.IsLower(r[i+1]))) {
+		// "HTTPPort": the last capital of an acronym starts the next word. Not when that would
+		// leave one letter alone ("OAuth", "IPv6", "IDs") or split off a plural "s" ("URLs").
+		acronymEnd := len(cur) > 1 && i+1 < len(r) && unicode.IsLower(r[i+1]) &&
+			!(r[i+1] == 's' && (i+2 == len(r) || !unicode.IsLower(r[i+2])))
+		if len(cur) > 0 && unicode.IsUpper(c) && (unicode.IsLower(r[i-1]) || unicode.IsDigit(r[i-1]) || acronymEnd) {
 			words, cur = append(words, string(cur)), nil
 		}
 		cur = append(cur, c)

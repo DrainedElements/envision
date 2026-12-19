@@ -106,7 +106,15 @@ func TestDotenv(t *testing.T) {
 }
 
 func TestScreamingSnake(t *testing.T) {
-	for in, want := range map[string]string{"Port": "PORT", "DatabaseURL": "DATABASE_URL", "HTTPPort": "HTTP_PORT", "V2Key": "V2_KEY"} {
+	for in, want := range map[string]string{
+		"Port": "PORT", "DatabaseURL": "DATABASE_URL", "HTTPPort": "HTTP_PORT", "V2Key": "V2_KEY",
+		"APIKey": "API_KEY", "APIKeys": "API_KEYS", "IOSVersion": "IOS_VERSION", "MyID": "MY_ID",
+		// Acronyms that start with one capital or end in a plural "s" stay one word.
+		"OAuthToken": "OAUTH_TOKEN", "IPv6Addr": "IPV6_ADDR", "IDs": "IDS", "URLs": "URLS",
+		"AllowedURLs": "ALLOWED_URLS", "PDFsDir": "PDFS_DIR", "IPsAllowed": "IPS_ALLOWED",
+		// The cost: a one-letter word at the start joins the next one.
+		"XAxis": "XAXIS",
+	} {
 		if got := screamingSnake(in); got != want {
 			t.Errorf("%s: got %s, want %s", in, got, want)
 		}
