@@ -210,12 +210,12 @@ func TestPointerToStructIsAnError(t *testing.T) {
 	_, err := Load[struct {
 		DB *dbConfig `prefix:"DB"`
 	}]()
-	if err == nil || !strings.Contains(err.Error(), "field DB: nested struct must be a value") {
+	if err == nil || !strings.Contains(err.Error(), "field DB: nested struct must be a value, not a pointer (*envision.dbConfig); to read it from one variable, add a parse tag") {
 		t.Errorf("got %v", err)
 	}
 	// Embedded with an unexported type, it must fail too, not be skipped as an unexported field.
 	_, err = Load[struct{ *dbConfig }]()
-	if err == nil || !strings.Contains(err.Error(), "field dbConfig: nested struct must be a value") {
+	if err == nil || !strings.Contains(err.Error(), "field dbConfig: nested struct must be a value") || strings.Contains(err.Error(), "parse tag") {
 		t.Errorf("unexported embedded: got %v", err)
 	}
 
@@ -1080,7 +1080,7 @@ func TestFileTagErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "secret-path-name")
 	t.Setenv("DB_PASSWORD_FILE", path)
 	_, err = Load[cfg]()
-	if err == nil || !strings.Contains(err.Error(), "DB_PASSWORD_FILE: cannot read file") || strings.Contains(err.Error(), "secret-path-name") {
+	if err == nil || !strings.Contains(err.Error(), "DB_PASSWORD_FILE: cannot read file: ") || strings.Contains(err.Error(), "secret-path-name") {
 		t.Fatalf("unreadable: %v", err)
 	}
 	if !errors.Is(err, os.ErrNotExist) {

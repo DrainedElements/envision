@@ -94,6 +94,7 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"reflect"
 	"slices"
@@ -415,7 +416,11 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 			continue
 		}
 		if structPtr {
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)", f.Name, f.Type))
+			hint := ""
+			if f.IsExported() { // parse cannot set an unexported embedded field, so no hint there
+				hint = "; to read it from one variable, add a parse tag"
+			}
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)%s", f.Name, f.Type, hint))
 			continue
 		}
 		l.loadField(f, fv, pre)
@@ -501,8 +506,12 @@ func (l *loader) lookupField(f reflect.StructField, keys, fileKeys []string) (ke
 			if path, ok := get(fileKeys[i]); ok {
 				b, err := os.ReadFile(path)
 				if err != nil {
-					// The path is the variable's value, so it stays out of the message too.
-					return fileKeys[i], "", true, quiet{"cannot read file", err}
+					// The path is the variable's value, so it stays out of the message; the reason does not hold it.
+					msg := "cannot read file"
+					if pe, ok := errors.AsType[*fs.PathError](err); ok {
+						msg += ": " + pe.Err.Error()
+					}
+					return fileKeys[i], "", true, quiet{msg, err}
 				}
 				return fileKeys[i], strings.TrimRight(string(b), "\r\n"), true, nil
 			}

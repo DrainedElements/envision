@@ -212,7 +212,8 @@ type Config struct {
   A name written all in lowercase gets `_file`: `env:"db_password"` accepts `db_password_file`.
 - `NAME_FILE` can be set in a `.env` file too. A relative path is read from the folder the program
   runs in, not the `.env` file's folder, so prefer absolute paths.
-- An unreadable file is an error that names `NAME_FILE` but not the path.
+- An unreadable file is an error that names `NAME_FILE` and the reason, but not the path:
+  `DB_PASSWORD_FILE: cannot read file: permission denied`.
 
 It is opt-in because many programs already use names like `LOG_FILE` for other things.
 
@@ -251,7 +252,8 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
 - slices: `a,b,c`
 - maps: `k1=v1,k2=v2`
 - `[]byte`: the text as is, for keys and secrets (not a list of numbers)
-- nested structs
+- nested structs: any other struct type without `UnmarshalText` is read field by field. For a struct that is one value,
+  such as `url.URL`, add a `parse` tag (see [Custom parsers](#custom-parsers))
 - anything implementing `encoding.TextUnmarshaler`: `netip.Addr`, `time.Time`, `slog.Level`, your own types
 
 Items in slices and maps are trimmed. An empty item (`a,,b`) or a repeated map key (`a=1,a=2`)
@@ -474,6 +476,9 @@ write a `.env.example` file:
 
 ```go
 vars, err := envision.Usage[Config](envision.Prefix("APP"))
+if err != nil {
+    log.Fatal(err)
+}
 for _, v := range vars {
     fmt.Println(strings.Join(v.Names, " or "), v.Type, v.Required, v.Default)
 }
