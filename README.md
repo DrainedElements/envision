@@ -89,7 +89,8 @@ Rules:
 - A field without a `default` is required, unless it is a pointer. Required also means not empty:
   `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. See
   [Empty values](#empty-values) for the details.
-- Unexported fields and fields tagged `env:"-"` are skipped.
+- Unexported fields and fields tagged `env:"-"` are skipped. An unexported field with an
+  envision tag (`` dbURL string `env:"DB_URL"` ``) is an error, as Go does not let envision set it.
 
 Runnable examples for every feature are in [examples](examples).
 
@@ -553,9 +554,11 @@ Errors from your own `Validate` methods are shown as they are, so keep values ou
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
 unregistered parser, an `env` tag with no names, an empty `sep`, `file` or `noprefix` set to anything but `"true"`, an
-empty `oneof` or one on a map or a parsed slice, an unexported embedded type that is one value,
-a tag that would do nothing (such as `env` on a nested struct, `prefix` on a plain field, or
+empty `oneof` or one on a map or a parsed slice, an unexported field with an envision tag, an
+unexported embedded type that is one value, a tag that would do nothing (such as `env` on a nested struct, `prefix` on a plain field, or
 `sep` on a field that is not a slice or map), or a mistake in a variant set.
+These errors name the field by its struct type, where the mistake is fixed:
+`envision: field main.DB.Hosts: sep must not be empty`.
 
 ## License
 

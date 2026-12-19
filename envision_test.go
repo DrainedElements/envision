@@ -468,7 +468,7 @@ func TestVariantFieldIgnoredTags(t *testing.T) {
 	}
 	_, err := Load[struct{ Mode mode }](Source(map[string]string{"MODE": "prod"}))
 	for _, tag := range []string{"env", "default", "oneof", "sep", "file", "parse", "noprefix"} {
-		if err == nil || !strings.Contains(err.Error(), `field Prod: tag "`+tag+`" has no effect on a variant field`) {
+		if err == nil || !strings.Contains(err.Error(), `field envision.mode.Prod: tag "`+tag+`" has no effect on a variant field`) {
 			t.Errorf("%s: got %v", tag, err)
 		}
 	}
@@ -1542,5 +1542,90 @@ func TestStructValidateNamesPrefix(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+}
+
+// An unexported field with an envision tag fails instead of silently staying empty; one without
+// tags is still skipped.
+func TestUnexportedTaggedField(t *testing.T) {
+	type cfg struct {
+		//lint:ignore U1000 checks that a tagged unexported field is an error
+		dbURL string `env:"DB_URL"`
+		//lint:ignore U1000 checks that an untagged unexported field is skipped
+		cache string
+	}
+	_, err := Load[cfg](Source(map[string]string{"DB_URL": "postgres://x"}))
+	if err == nil || err.Error() != "envision: field envision.cfg.dbURL: unexported field cannot be set, export it or drop its tags" {
+		t.Errorf("got %v", err)
+	}
+
+	// In a variant set too, where loadVariant checks the fields, not loadStruct.
+	type storage struct {
+		Local *prodConfig `variant:"local"`
+		//lint:ignore U1000 checks that a tagged unexported field in a variant set is an error
+		region string `env:"REGION"`
+	}
+	_, err = Load[struct {
+		Storage storage `default:"local"`
+	}](Source(map[string]string{"REGION": "eu"}))
+	if err == nil || err.Error() != "envision: field envision.storage.region: unexported field cannot be set, export it or drop its tags" {
+		t.Errorf("variant set: got %v", err)
+	}
+}
+
+// Setup errors name the struct type, so a field name used in two nested structs says which one.
+func TestSetupErrorNamesType(t *testing.T) {
+	type db struct {
+		Hosts []string `sep:""`
+	}
+	type cache struct {
+		Hosts []string `sep:""`
+	}
+	type cfg struct {
+		DB    db    `prefix:"DB"`
+		Cache cache `prefix:"CACHE"`
+	}
+	_, err := Load[cfg](Source(map[string]string{}))
+	want := "envision: field envision.db.Hosts: sep must not be empty\nenvision: field envision.cache.Hosts: sep must not be empty"
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+
+	// Unnamed struct types are named by the field holding them, so they stay apart too.
+	type unnamed struct {
+		DB struct {
+			Hosts []string `sep:""`
+		}
+		Cache struct {
+			Hosts []string `sep:""`
+			X     int      `default:"1"`
+		}
+	}
+	_, err = Load[unnamed](Source(map[string]string{}))
+	want = "envision: field envision.unnamed.DB.Hosts: sep must not be empty\nenvision: field envision.unnamed.Cache.Hosts: sep must not be empty"
+	if err == nil || err.Error() != want {
+		t.Errorf("unnamed: got %v", err)
+	}
+
+	// An unnamed variant set is named by its field too, so its fields read main.C.Storage.Disk.
+	type plain struct {
+		Storage struct {
+			Local   *prodConfig `variant:"local"`
+			Timeout int
+		} `default:"local"`
+	}
+	_, err = Load[plain](Source(map[string]string{}))
+	if err == nil || err.Error() != "envision: field envision.plain.Storage.Timeout: a variant set only holds variant fields, move shared settings next to it" {
+		t.Errorf("unnamed variant set field: got %v", err)
+	}
+	type twice struct {
+		Storage struct {
+			Local *prodConfig `variant:"local"`
+			Disk  *prodConfig `variant:"local"`
+		} `default:"local"`
+	}
+	_, err = Load[twice](Source(map[string]string{}))
+	if err == nil || err.Error() != `envision: field envision.twice.Storage.Disk: variant name "local" is used twice` {
+		t.Errorf("unnamed variant set: got %v", err)
 	}
 }

@@ -281,7 +281,7 @@ func (l *loader) run(v reflect.Value) error {
 	if isVariantSet(v.Type()) {
 		return fmt.Errorf("envision: variant set %s must be a field, it needs a variable to select with", v.Type())
 	}
-	l.loadStruct(v, l.prefix)
+	l.loadStruct(v, l.prefix, "")
 	// Two fields can read one variable (a shared LOG_LEVEL): report its problem once, as Usage lists it once.
 	seen := map[string]bool{}
 	errs := l.errs[:0]
@@ -336,7 +336,18 @@ func MustLoad[T any](opts ...Option) T {
 
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
-func (l *loader) loadStruct(v reflect.Value, prefix string) {
+// tagged reports whether f has a tag envision reads.
+func tagged(f reflect.StructField) bool {
+	for _, tag := range []string{"env", "default", "sep", "prefix", "noprefix", "oneof", "parse", "variant", "file"} {
+		if _, ok := f.Tag.Lookup(tag); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// loadStruct loads the fields of v. path names v for setup errors when its type has no name.
+func (l *loader) loadStruct(v reflect.Value, prefix, path string) {
 	before := len(l.errs)
 	t := v.Type()
 	for i := range t.NumField() {
@@ -349,20 +360,25 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		if skipped(f) {
 			continue
 		}
+		name := fieldName(t, f, path)
 		if f.Anonymous && !f.IsExported() && !embedded && !structPtr && supported(f.Type) {
 			// A value type such as `level` with UnmarshalText: reflect cannot set it, so it would never load.
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: unexported embedded type cannot be set, export it or tag it env:\"-\"", f.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: unexported embedded type cannot be set, export it or tag it env:\"-\"", name))
 			continue
 		}
 		if !f.IsExported() && !embedded && !(f.Anonymous && structPtr) {
+			if tagged(f) {
+				// dbURL string `env:"DB_URL"` would silently stay empty: reflect cannot set it.
+				l.errs = append(l.errs, fmt.Errorf("envision: field %s: unexported field cannot be set, export it or drop its tags", name))
+			}
 			continue
 		}
-		if l.notTrue(f, "noprefix", "file") {
+		if l.notTrue(name, f.Tag, "noprefix", "file") {
 			continue
 		}
 		if env := f.Tag.Get("env"); env != "" && len(strings.FieldsFunc(env, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })) == 0 {
 			// env:" , " is a typo that would silently read the field's own name; env:"" still does, as variant:"" does.
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: env tag has no names", f.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: env tag has no names", name))
 			continue
 		}
 		pre := prefix
@@ -373,19 +389,19 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		if _, custom := f.Tag.Lookup("parse"); custom {
 			if !f.IsExported() {
 				// Only its fields can be set, never the struct as a whole: v.Set would panic.
-				l.errs = append(l.errs, fmt.Errorf("envision: field %s: parse cannot set an unexported embedded struct, export its type or drop the tag", f.Name))
+				l.errs = append(l.errs, fmt.Errorf("envision: field %s: parse cannot set an unexported embedded struct, export its type or drop the tag", name))
 				continue
 			}
-			l.loadField(f, fv, pre) // a custom parser handles any type, structs included
+			l.loadField(name, f, fv, pre) // a custom parser handles any type, structs included
 			continue
 		}
 		if f.Type.Kind() == reflect.Struct && isVariantSet(f.Type) {
-			l.loadVariant(f, fv, pre)
+			l.loadVariant(name, f, fv, pre)
 			continue
 		}
 		if f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler) {
-			if !l.noEffect(f, "a nested struct, use prefix", "env", "default", "oneof", "sep", "file") {
-				l.loadStruct(fv, join(pre, f.Tag.Get("prefix")))
+			if !l.noEffect(name, f.Tag, "a nested struct, use prefix", "env", "default", "oneof", "sep", "file") {
+				l.loadStruct(fv, join(pre, f.Tag.Get("prefix")), name)
 			}
 			continue
 		}
@@ -394,10 +410,10 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 			if f.IsExported() { // parse cannot set an unexported embedded field, so no hint there
 				hint = "; to read it from one variable, add a parse tag"
 			}
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)%s", f.Name, f.Type, hint))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)%s", name, f.Type, hint))
 			continue
 		}
-		l.loadField(f, fv, pre)
+		l.loadField(name, f, fv, pre)
 	}
 	// Only validate a struct whose own fields loaded, so its Validate never sees half-filled data.
 	if len(l.errs) == before && l.vars == nil {
@@ -412,29 +428,43 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 	}
 }
 
+// fieldName names f for setup errors by its struct type t, where such a mistake is fixed:
+// main.DB.Host. An unnamed struct type would print its whole definition, so f is named by
+// path, the field holding t (main.Config.DB.Host), or alone at the top.
+func fieldName(t reflect.Type, f reflect.StructField, path string) string {
+	switch {
+	case t.Name() != "":
+		return t.String() + "." + f.Name
+	case path != "":
+		return path + "." + f.Name
+	}
+	return f.Name
+}
+
 // skipped reports a field tagged env:"-"; spaces around the dash are allowed, as around names.
 func skipped(f reflect.StructField) bool { return strings.TrimSpace(f.Tag.Get("env")) == "-" }
 
-// noEffect reports each of tags set on f, as it would do nothing on what; it returns true if any was.
-func (l *loader) noEffect(f reflect.StructField, what string, tags ...string) bool {
+// noEffect reports each of tags set on field name, as it would do nothing on what; it returns
+// true if any was.
+func (l *loader) noEffect(name string, st reflect.StructTag, what string, tags ...string) bool {
 	found := false
 	for _, tag := range tags {
-		if _, ok := f.Tag.Lookup(tag); ok {
+		if _, ok := st.Lookup(tag); ok {
 			found = true
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on %s", f.Name, tag, what))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on %s", name, tag, what))
 		}
 	}
 	return found
 }
 
-// notTrue reports each of tags set on f to anything but "true", as it would silently do nothing;
-// it returns true if any was.
-func (l *loader) notTrue(f reflect.StructField, tags ...string) bool {
+// notTrue reports each of tags set on field name to anything but "true", as it would silently
+// do nothing; it returns true if any was.
+func (l *loader) notTrue(name string, st reflect.StructTag, tags ...string) bool {
 	found := false
 	for _, tag := range tags {
-		if v, ok := f.Tag.Lookup(tag); ok && v != "true" {
+		if v, ok := st.Lookup(tag); ok && v != "true" {
 			found = true
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q must be \"true\" or left out", f.Name, tag))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q must be \"true\" or left out", name, tag))
 		}
 	}
 	return found
@@ -571,36 +601,37 @@ func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (
 	return "", "", false
 }
 
-func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string) {
+// loadField loads f into v; name is f qualified by its struct type, for setup errors.
+func (l *loader) loadField(name string, f reflect.StructField, v reflect.Value, prefix string) {
 	// Check the parse tag before lookup, so a misconfigured field fails even when unset.
 	var p *parser
-	if name, ok := f.Tag.Lookup("parse"); ok {
-		pp, found := l.parsers[name]
+	if pname, ok := f.Tag.Lookup("parse"); ok {
+		pp, found := l.parsers[pname]
 		switch {
 		case !found:
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: no parser %q, register it with envision.Parser", f.Name, name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: no parser %q, register it with envision.Parser", name, pname))
 			return
 		case pp.typ != v.Type() && (v.Kind() != reflect.Pointer || pp.typ != v.Type().Elem()):
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: parser %q returns %s, field is %s", f.Name, name, pp.typ, v.Type()))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: parser %q returns %s, field is %s", name, pname, pp.typ, v.Type()))
 			return
 		}
 		p = &pp
 	} else if !supported(v.Type()) {
-		l.errs = append(l.errs, fmt.Errorf("envision: field %s: unsupported type %s", f.Name, v.Type()))
+		l.errs = append(l.errs, fmt.Errorf("envision: field %s: unsupported type %s", name, v.Type()))
 		return
 	}
-	if l.noEffect(f, "a plain field, use env", "prefix") {
+	if l.noEffect(name, f.Tag, "a plain field, use env", "prefix") {
 		return
 	}
 	// A parser splits the value itself, and only slices and maps are split.
-	if (p != nil || !isList(v.Type()) && !isMap(v.Type())) && l.noEffect(f, "a field that is not split", "sep") {
+	if (p != nil || !isList(v.Type()) && !isMap(v.Type())) && l.noEffect(name, f.Tag, "a field that is not split", "sep") {
 		return
 	}
 	sep := ","
 	if s, ok := f.Tag.Lookup("sep"); ok {
 		if s == "" {
 			// strings.Split with "" cuts after every character.
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: sep must not be empty", f.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: sep must not be empty", name))
 			return
 		}
 		sep = s
@@ -609,15 +640,15 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		switch {
 		case strings.Trim(oneof, ", \t") == "":
 			// It would reject every value.
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof lists no values", f.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof lists no values", name))
 			return
 		case p == nil && isMap(v.Type()):
 			// It would compare the whole "k=v,..." text, which no allowed value can match.
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work on a map", f.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work on a map", name))
 			return
 		case p != nil && isList(v.Type()):
 			// Items would be split with sep, not the way the parser splits them.
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work with parse on a slice", f.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work with parse on a slice", name))
 			return
 		}
 	}
@@ -742,8 +773,8 @@ func isVariantSet(t reflect.Type) bool {
 }
 
 // loadVariant reads the selecting variable for f and loads only the matching variant field of v.
-func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix string) {
-	if l.noEffect(f, "a variant set", "oneof", "sep") {
+func (l *loader) loadVariant(name string, f reflect.StructField, v reflect.Value, prefix string) {
+	if l.noEffect(name, f.Tag, "a variant set", "oneof", "sep") {
 		return
 	}
 	outer := prefix
@@ -767,23 +798,28 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		names, isVariant := vf.Tag.Lookup("variant")
 		// Skipped as everywhere else; an embedded struct is not, since elsewhere it would load.
 		if !isVariant && ((!vf.IsExported() && !vf.Anonymous) || skipped(vf)) {
+			if !vf.IsExported() && !vf.Anonymous && !skipped(vf) && tagged(vf) {
+				// As in loadStruct: reflect cannot set it, so its variable would silently go nowhere.
+				l.errs = append(l.errs, fmt.Errorf("envision: field %s: unexported field cannot be set, export it or drop its tags", fieldName(t, vf, name)))
+				return
+			}
 			continue
 		}
 		if !isVariant {
 			// It would never be loaded: only the chosen variant is.
-			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: a variant set only holds variant fields, move shared settings next to it", t, vf.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: a variant set only holds variant fields, move shared settings next to it", fieldName(t, vf, name)))
 			return
 		}
 		if !vf.IsExported() {
 			// reflect cannot set it, so loading it would panic.
-			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant field must be exported", t, vf.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: variant field must be exported", fieldName(t, vf, name)))
 			return
 		}
 		if vf.Type.Kind() != reflect.Pointer || vf.Type.Elem().Kind() != reflect.Struct {
-			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant field must be a pointer to a struct", t, vf.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: variant field must be a pointer to a struct", fieldName(t, vf, name)))
 			return
 		}
-		if l.noEffect(vf, "a variant field", "env", "default", "oneof", "sep", "file", "parse", "noprefix") {
+		if l.noEffect(fieldName(t, vf, name), vf.Tag, "a variant field", "env", "default", "oneof", "sep", "file", "parse", "noprefix") {
 			return
 		}
 		if names == "" {
@@ -797,7 +833,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 			own = append(own, n)
 			if slices.ContainsFunc(options, func(o string) bool { return strings.EqualFold(o, n) }) {
 				// The first match wins, so a second variant with this name could never be chosen.
-				l.errs = append(l.errs, fmt.Errorf("envision: %s: variant name %q is used twice", t, n))
+				l.errs = append(l.errs, fmt.Errorf("envision: field %s: variant name %q is used twice", fieldName(t, vf, name), n))
 				return
 			}
 			options = append(options, n)
@@ -805,7 +841,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		}
 		if own == nil {
 			// variant:" , " leaves no name, so no value could ever select it.
-			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant has no names", t, vf.Name))
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: variant has no names", fieldName(t, vf, name)))
 			return
 		}
 		labels[i] = strings.Join(own, ",")
@@ -849,7 +885,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 			if outerVariant != "" {
 				l.variant = outerVariant + " > " + l.variant // a nested variant needs the outer choice too
 			}
-			l.loadStruct(reflect.New(vf.Type.Elem()).Elem(), join(prefix, vf.Tag.Get("prefix")))
+			l.loadStruct(reflect.New(vf.Type.Elem()).Elem(), join(prefix, vf.Tag.Get("prefix")), fieldName(t, vf, name))
 		}
 		l.variant = outerVariant
 		return
@@ -858,7 +894,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 	vf := t.Field(match)
 	before := len(l.errs)
 	p := reflect.New(vf.Type.Elem())
-	l.loadStruct(p.Elem(), join(prefix, vf.Tag.Get("prefix")))
+	l.loadStruct(p.Elem(), join(prefix, vf.Tag.Get("prefix")), fieldName(t, vf, name))
 	v.Field(match).Set(p)
 	if len(l.errs) == before {
 		if err := validate(v); err != nil {
