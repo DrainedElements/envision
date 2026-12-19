@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DrainedElements/envision"
@@ -141,4 +142,49 @@ func ExampleRenameAll() {
 	}
 	fmt.Println(cfg.MaxConns)
 	// Output: 500
+}
+
+// Source replaces the process environment, so tests need no os.Setenv and can run in parallel.
+func ExampleSource() {
+	type Config struct {
+		Host string
+		Port int `default:"8080"`
+	}
+
+	cfg, err := envision.Load[Config](envision.Source(map[string]string{"HOST": "example.com"}))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(cfg.Host, cfg.Port)
+	// Output: example.com 8080
+}
+
+// Usage lists the variables without reading them, for --help output or a .env.example file.
+func ExampleUsage() {
+	type Config struct {
+		Port     int     `default:"8080"`
+		Password string  `file:"true"` // or PASSWORD_FILE=/run/secrets/password
+		Token    *string // optional
+	}
+
+	vars, err := envision.Usage[Config](envision.Prefix("APP"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, v := range vars {
+		note := "optional"
+		switch {
+		case v.Required:
+			note = "required"
+		case v.HasDefault:
+			note = "default " + v.Default
+		}
+		fmt.Printf("%-34s %-8s %s\n", strings.Join(v.Names, " or "), v.Type, note)
+	}
+	// Output:
+	// APP_PORT                           int      default 8080
+	// APP_PASSWORD or APP_PASSWORD_FILE  string   required
+	// APP_TOKEN                          *string  optional
 }

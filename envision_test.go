@@ -308,7 +308,7 @@ func writeFile(t *testing.T, s string) string {
 	return p
 }
 
-// Audit fix 1: a parse tag wins over nested-struct loading for struct values.
+// A parse tag wins over nested-struct loading for struct values.
 func TestParserOnStructValue(t *testing.T) {
 	t.Setenv("U", "https://x")
 	cfg, err := Load[struct {
@@ -325,7 +325,7 @@ func TestParserOnStructValue(t *testing.T) {
 	}
 }
 
-// Audit fix 2: values never appear in errors.
+// Values never appear in errors.
 func TestErrorsDoNotLeakValues(t *testing.T) {
 	const secret = "sk-live-SECRET"
 	for _, tc := range []struct {
@@ -373,7 +373,7 @@ type embeddedBase struct {
 	Region string
 }
 
-// Audit fix 3: unexported embedded structs are loaded.
+// Unexported embedded structs are loaded.
 func TestUnexportedEmbedded(t *testing.T) {
 	t.Setenv("REGION", "eu")
 	cfg, err := Load[struct{ embeddedBase }]()
@@ -382,7 +382,7 @@ func TestUnexportedEmbedded(t *testing.T) {
 	}
 }
 
-// Audit fix 4: a BOM at the start of a .env file is ignored.
+// A BOM at the start of a .env file is ignored.
 func TestDotenvBOM(t *testing.T) {
 	got, err := readDotenv(writeFile(t, "\ufeffHOST=h\n"))
 	if err != nil || got["HOST"] != "h" {
@@ -390,7 +390,7 @@ func TestDotenvBOM(t *testing.T) {
 	}
 }
 
-// Audit fix 5: a bad variant field fails even when another variant is chosen.
+// A bad variant field fails even when another variant is chosen.
 func TestBadVariantFieldAlwaysReported(t *testing.T) {
 	type badMode struct {
 		Prod *prodConfig `variant:"prod"`
@@ -405,7 +405,7 @@ func TestBadVariantFieldAlwaysReported(t *testing.T) {
 	}
 }
 
-// Audit fix 6: tags that do nothing on a nested struct are errors.
+// Tags that do nothing on a nested struct are errors.
 func TestNestedStructIgnoredTags(t *testing.T) {
 	_, err := Load[struct {
 		DB dbConfig `env:"DATABASE"`
@@ -415,7 +415,7 @@ func TestNestedStructIgnoredTags(t *testing.T) {
 	}
 }
 
-// Audit fix 7: unsupported types fail even when unset.
+// Unsupported types fail even when unset.
 func TestUnsupportedTypeWhenUnset(t *testing.T) {
 	_, err := Load[struct {
 		C  *chan int
@@ -507,7 +507,7 @@ func TestRealEnvBeatsDotenvForFallbackNames(t *testing.T) {
 	}
 }
 
-// Second audit fix 1: a prefix written with a trailing underscore reads the same names.
+// A prefix written with a trailing underscore reads the same names.
 func TestPrefixTrailingUnderscore(t *testing.T) {
 	t.Setenv("APP_DB_HOST", "h")
 	t.Setenv("APP_DB_PORT", "9000")
@@ -519,7 +519,7 @@ func TestPrefixTrailingUnderscore(t *testing.T) {
 	}
 }
 
-// Second audit fix 2: []byte holds the text as is.
+// []byte holds the text as is.
 func TestByteSlice(t *testing.T) {
 	t.Setenv("KEY", "123")
 	t.Setenv("KEYS", "a=s3cret,b=456")
@@ -539,7 +539,7 @@ type csv []string
 
 func (c *csv) UnmarshalText(b []byte) error { *c = strings.Split(string(b), "|"); return nil }
 
-// Second audit fix 3: collections inside collections are rejected, even when unset.
+// Collections inside collections are rejected, even when unset.
 func TestNestedCollectionsRejected(t *testing.T) {
 	_, err := Load[struct {
 		A [][]string
@@ -561,7 +561,7 @@ func TestNestedCollectionsRejected(t *testing.T) {
 	}
 }
 
-// Second audit fix 4: an empty sep is a setup error, even when unset.
+// An empty sep is a setup error, even when unset.
 func TestEmptySep(t *testing.T) {
 	_, err := Load[struct {
 		H []string `sep:""`
@@ -577,8 +577,8 @@ type checkedMode struct {
 
 func (checkedMode) Validate() error { return errors.New("mode check failed") }
 
-// Second audit fix 5: rules that had no test.
-func TestUntestedRules(t *testing.T) {
+// An empty list item, a .env line without "=", and Validate on a variant set are errors.
+func TestSmallRules(t *testing.T) {
 	t.Setenv("V", "a,,b")
 	if _, err := Load[struct{ V []string }](); err == nil || !strings.Contains(err.Error(), "V: empty item at position 1") {
 		t.Errorf("empty item: got %v", err)
@@ -597,7 +597,7 @@ func TestUntestedRules(t *testing.T) {
 	}
 }
 
-// Second audit fix 6: oneof checks each item of a slice.
+// oneof checks each item of a slice.
 func TestOneofSlice(t *testing.T) {
 	type cfg struct {
 		Roles *[]string `oneof:"admin,user"`
@@ -613,7 +613,7 @@ func TestOneofSlice(t *testing.T) {
 	}
 }
 
-// Third audit fixes: a comment right after "=" leaves the value empty, "export" may be followed
+// A comment right after "=" leaves the value empty, "export" may be followed
 // by a tab, and keys with spaces or no name are errors instead of being silently unmatched.
 func TestDotenvEmptyValueCommentsAndKeys(t *testing.T) {
 	got, err := readDotenv(writeFile(t, "API_KEY=   # set me\nB= #\nC=#literal\nexport\tD=tab-export\nexport=plain-key\n"))
@@ -628,5 +628,192 @@ func TestDotenvEmptyValueCommentsAndKeys(t *testing.T) {
 		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: invalid key") {
 			t.Errorf("%q: got %v", bad, err)
 		}
+	}
+}
+
+func TestFileTag(t *testing.T) {
+	type cfg struct {
+		Password string  `env:"DB_PASSWORD" file:"true"`
+		Token    *string `file:"true"`
+		Plain    string  `default:"x"` // no file tag: PLAIN_FILE is ignored
+	}
+	secret := writeFile(t, "s3cret\n")
+	t.Setenv("DB_PASSWORD_FILE", secret)
+	t.Setenv("PLAIN_FILE", secret)
+	c, err := Load[cfg]()
+	if err != nil || c.Password != "s3cret" || c.Token != nil || c.Plain != "x" {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+
+	t.Setenv("DB_PASSWORD", "direct") // the plain name wins over NAME_FILE
+	if c, _ := Load[cfg](); c.Password != "direct" {
+		t.Fatalf("plain name should win, got %q", c.Password)
+	}
+
+	// With a prefix and RenameAll the FILE suffix is renamed with the rest of the name.
+	type renamed struct {
+		Key string `file:"true"`
+	}
+	t.Setenv("app-key-file", secret)
+	if c, err := Load[renamed](Prefix("APP"), RenameAll(KebabCase)); err != nil || c.Key != "s3cret" {
+		t.Fatalf("renamed: %+v, %v", c, err)
+	}
+
+	// A .env file can point to the secret too.
+	type dot struct {
+		Key string `env:"DOT_KEY" file:"true"`
+	}
+	if c, err := Load[dot](Dotenv(writeFile(t, "DOT_KEY_FILE="+secret+"\n"))); err != nil || c.Key != "s3cret" {
+		t.Fatalf("dotenv: %+v, %v", c, err)
+	}
+}
+
+func TestFileTagErrors(t *testing.T) {
+	type cfg struct {
+		Password string `env:"DB_PASSWORD" file:"true"`
+	}
+	_, err := Load[cfg]()
+	if err == nil || !strings.Contains(err.Error(), "DB_PASSWORD or DB_PASSWORD_FILE is not set") {
+		t.Fatalf("missing: %v", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "secret-path-name")
+	t.Setenv("DB_PASSWORD_FILE", path)
+	_, err = Load[cfg]()
+	if err == nil || !strings.Contains(err.Error(), "DB_PASSWORD_FILE: cannot read file") || strings.Contains(err.Error(), "secret-path-name") {
+		t.Fatalf("unreadable: %v", err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("os error should stay in the chain: %v", err)
+	}
+
+	t.Setenv("DB_PASSWORD_FILE", writeFile(t, "\n")) // an empty secret is still empty
+	if _, err = Load[cfg](); err == nil || !strings.Contains(err.Error(), "DB_PASSWORD_FILE is empty") {
+		t.Fatalf("empty file: %v", err)
+	}
+}
+
+func TestSource(t *testing.T) {
+	type cfg struct {
+		Host string
+		Port int `default:"80"`
+		Mode string
+	}
+	t.Setenv("HOST", "from-process") // ignored: Source replaces the process environment
+	c, err := Load[cfg](
+		Source(map[string]string{"HOST": "from-map"}),
+		Dotenv(writeFile(t, "HOST=from-file\nMODE=dev\n")),
+	)
+	if err != nil || c.Host != "from-map" || c.Port != 80 || c.Mode != "dev" {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+}
+
+func TestEmptyValues(t *testing.T) {
+	type cfg struct {
+		Host    string
+		Port    int
+		Note    string   `default:""`
+		Name    string   `default:"n"`
+		Comment *string  // optional: empty is a value
+		Tags    []string `default:"a"`
+	}
+	t.Setenv("HOST", "")
+	t.Setenv("PORT", "")
+	t.Setenv("NOTE", "")
+	t.Setenv("NAME", "")
+	t.Setenv("COMMENT", "")
+	t.Setenv("TAGS", "") // set but empty beats the default: an empty list
+	_, err := Load[cfg]()
+	if err == nil {
+		t.Fatal("want errors")
+	}
+	want := "envision: HOST is empty\nenvision: PORT is empty"
+	if err.Error() != want {
+		t.Fatalf("got\n%v\nwant\n%v", err, want)
+	}
+
+	t.Setenv("HOST", "h")
+	t.Setenv("PORT", "1")
+	c, err := Load[cfg]()
+	if err != nil || c.Note != "" || c.Name != "" || c.Comment == nil || *c.Comment != "" || len(c.Tags) != 0 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+}
+
+type usageValidated struct{ N int }
+
+func (usageValidated) Validate() error { return errors.New("must not run") }
+
+func TestUsage(t *testing.T) {
+	type db struct {
+		Host string
+		Port int `default:"5432"`
+	}
+	type s3 struct {
+		Bucket string
+	}
+	type local struct {
+		Dir string `default:"./data"`
+	}
+	type storage struct {
+		S3    *s3    `variant:"s3" prefix:"S3"`
+		Local *local `variant:"local,disk"`
+	}
+	type cfg struct {
+		DB       db      `prefix:"DB"`
+		Password string  `env:"PASSWORD,PASS" file:"true"`
+		Token    *string `env:"TOKEN,API_TOKEN"`
+		Storage  storage `default:"local"`
+		V        usageValidated
+	}
+	t.Setenv("APP_DB_HOST", "set") // never read
+	vars, err := Usage[cfg](Prefix("APP"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Var{
+		{Names: []string{"APP_DB_HOST"}, Type: "string", Required: true},
+		{Names: []string{"APP_DB_PORT"}, Type: "int", Default: "5432", HasDefault: true},
+		{Names: []string{"APP_PASSWORD", "APP_PASSWORD_FILE", "APP_PASS", "APP_PASS_FILE"}, Type: "string", Required: true},
+		{Names: []string{"APP_TOKEN", "APP_API_TOKEN"}, Type: "*string"},
+		{Names: []string{"APP_STORAGE"}, Type: "one of s3, local, disk", Default: "local", HasDefault: true},
+		{Names: []string{"APP_S3_BUCKET"}, Type: "string", Required: true, Variant: "s3"},
+		{Names: []string{"APP_DIR"}, Type: "string", Default: "./data", HasDefault: true, Variant: "local,disk"},
+		{Names: []string{"APP_N"}, Type: "int", Required: true},
+	}
+	if !reflect.DeepEqual(vars, want) {
+		t.Fatalf("got\n%+v\nwant\n%+v", vars, want)
+	}
+
+	type bad struct {
+		C chan int
+	}
+	if _, err := Usage[bad](); err == nil || !strings.Contains(err.Error(), "unsupported type") {
+		t.Fatalf("setup mistake: %v", err)
+	}
+	if _, err := Usage[int](); err == nil || err.Error() != "envision: needs a struct type, got int" {
+		t.Fatalf("non-struct: %v", err)
+	}
+}
+
+// Errors list names in the order they are tried, and a variant selector set to empty is "empty".
+func TestLookupMessages(t *testing.T) {
+	type pw struct {
+		Password string `env:"A,B" file:"true"`
+	}
+	if _, err := Load[pw](); err == nil || err.Error() != "envision: A or A_FILE or B or B_FILE is not set" {
+		t.Fatalf("not set: %v", err)
+	}
+	type s3 struct {
+		Bucket string `default:"b"`
+	}
+	type storage struct {
+		S3 *s3 `variant:"s3"`
+	}
+	type cfg struct{ Storage storage }
+	t.Setenv("STORAGE", "")
+	if _, err := Load[cfg](); err == nil || err.Error() != "envision: STORAGE is empty" {
+		t.Fatalf("empty selector: %v", err)
 	}
 }

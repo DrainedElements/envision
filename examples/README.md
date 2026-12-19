@@ -19,5 +19,6 @@ The comment at the top of each `main.go` lists the variables it reads and comman
 | [custom-parser](custom-parser) | `envision.Parser` for plain seconds, a `url.URL` value and an optional `*url.URL` |
 | [custom-types](custom-types) | Types with `UnmarshalText`: `slog.Level`, `netip.Addr` and your own enum |
 | [variants](variants) | `MODE` picking local, S3 or GCS storage config |
+| [secrets-file](secrets-file) | `file:"true"`: reading a password from the file `DB_PASSWORD_FILE` names, and `-help` listing every variable with `Usage`. Run from its folder |
 | [rename-all](rename-all) | `RenameAll(KebabCase)`: reading `myapp-max-conns` instead of `MYAPP_MAX_CONNS` |
 | [error-report](error-report) | Every error reported at once, without printing values. Fails on purpose until you set the variables |

@@ -4,6 +4,7 @@
 //
 //	go run ./examples/error-report
 //	PORT=hunter2 go run ./examples/error-report   // "PORT: strconv.ParseInt: invalid syntax", no value
+//	DATABASE_URL= go run ./examples/error-report  // set but empty: "DATABASE_URL is empty"
 //	PORT=8080 DATABASE_URL=postgres://x WORKERS=4 MODE=prod go run ./examples/error-report
 package main
 

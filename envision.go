@@ -15,7 +15,8 @@
 //	cfg, err := envision.Load[Config](envision.Prefix("APP"), envision.Dotenv(".env"))
 //
 // [MustLoad] does the same but panics on error. The options are [Prefix], [Dotenv],
-// [RenameAll] and [Parser].
+// [Source], [RenameAll] and [Parser]. [Usage] lists every variable a struct reads, for help
+// text or a .env.example file.
 //
 // # Tags
 //
@@ -27,6 +28,7 @@
 //	oneof    comma separated list of allowed values. On a slice, each item is checked.
 //	parse    name of a function registered with [Parser]; it parses the value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
+//	file     "true" also accepts NAME_FILE, a path to a file holding the value (see Values).
 //
 // # Names
 //
@@ -38,7 +40,11 @@
 //
 // # Values
 //
-// A field without a default must be set, unless it is a pointer, which stays nil when unset.
+// A field without a default must be set and not empty, unless it is a pointer, which stays
+// nil when unset; default:"" allows an empty value. A file:"true" field can instead read its
+// value from the file NAME_FILE names, as Docker and Kubernetes secrets are delivered; the
+// plain name wins, and a trailing newline is dropped.
+//
 // Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and []byte holds
 // the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
 // [Parser] registers functions for anything else. Any field or struct with a Validate()
@@ -101,6 +107,14 @@ func Prefix(p string) Option { return func(l *loader) { l.prefix = p } }
 
 // Dotenv reads a .env file. Real environment variables win over its values.
 func Dotenv(path string) Option { return func(l *loader) { l.dotenv = path } }
+
+// Source reads variables from env instead of the process environment, for example in tests.
+// A [Dotenv] file still fills in names that env lacks.
+func Source(env map[string]string) Option {
+	return func(l *loader) {
+		l.getenv = func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	}
+}
 
 // RenameAll writes every variable name in the given case.
 func RenameAll(c Case) Option { return func(l *loader) { l.rename = c } }
@@ -189,6 +203,9 @@ func (p parser) set(v reflect.Value, raw string) error {
 }
 
 type loader struct {
+	getenv  func(string) (string, bool)
+	vars    *[]Var // set by Usage: record variables instead of loading them
+	variant string // Usage: the variant being listed
 	prefix  string
 	rename  Case
 	parsers map[string]parser
@@ -200,15 +217,12 @@ type loader struct {
 // Load fills a T from the environment and returns it. T must be a struct; its fields are
 // read as the package doc describes (tags, names, values, variants).
 //
-// A field without a default must be set, unless it is a pointer. Load returns every problem
-// at once, joined with errors.Join, and the zero T if there is any; messages never include
-// values. With [Dotenv], real environment variables win over the file.
+// A field without a default must be set and not empty, unless it is a pointer. Load returns
+// every problem at once, joined with errors.Join, and the zero T if there is any; messages
+// never include values. With [Dotenv], real environment variables win over the file.
 func Load[T any](opts ...Option) (T, error) {
 	var t, zero T
-	l := &loader{}
-	for _, o := range opts {
-		o(l)
-	}
+	l := newLoader(opts)
 	if l.dotenv != "" {
 		f, err := readDotenv(l.dotenv)
 		if err != nil {
@@ -216,18 +230,54 @@ func Load[T any](opts ...Option) (T, error) {
 		}
 		l.file = f
 	}
-	v := reflect.ValueOf(&t).Elem()
-	if v.Kind() != reflect.Struct {
-		return zero, fmt.Errorf("envision: Load needs a struct type, got %s", v.Type())
-	}
-	if isVariantSet(v.Type()) {
-		return zero, fmt.Errorf("envision: variant set %s must be a field, it needs a variable to select with", v.Type())
-	}
-	l.loadStruct(v, l.prefix)
-	if err := errors.Join(l.errs...); err != nil {
+	if err := l.run(reflect.ValueOf(&t).Elem()); err != nil {
 		return zero, err
 	}
 	return t, nil
+}
+
+func newLoader(opts []Option) *loader {
+	l := &loader{getenv: os.LookupEnv}
+	for _, o := range opts {
+		o(l)
+	}
+	return l
+}
+
+func (l *loader) run(v reflect.Value) error {
+	if v.Kind() != reflect.Struct {
+		return fmt.Errorf("envision: needs a struct type, got %s", v.Type())
+	}
+	if isVariantSet(v.Type()) {
+		return fmt.Errorf("envision: variant set %s must be a field, it needs a variable to select with", v.Type())
+	}
+	l.loadStruct(v, l.prefix)
+	return errors.Join(l.errs...)
+}
+
+// Var describes one variable a struct reads, as listed by [Usage].
+type Var struct {
+	Names      []string // the names tried, in order; NAME_FILE names hold a path to read
+	Type       string   // the Go type of the field; for a variant selector, "one of" its values
+	Default    string   // the default value, if HasDefault
+	HasDefault bool
+	Required   bool   // no default and not a pointer
+	Variant    string // for variables inside a variant: the selecting value names, else ""
+}
+
+// Usage lists every variable a T reads, without reading any, for help text or a .env.example
+// file. It accepts the same options as [Load]; Dotenv is ignored. Variables of every variant
+// are listed, marked with the variant that needs them. Mistakes in the struct are returned as
+// errors, as Load would report them.
+func Usage[T any](opts ...Option) ([]Var, error) {
+	var t T
+	vars := []Var{}
+	l := newLoader(opts)
+	l.vars = &vars
+	if err := l.run(reflect.ValueOf(&t).Elem()); err != nil {
+		return nil, err
+	}
+	return vars, nil
 }
 
 // MustLoad is Load that panics on error.
@@ -271,7 +321,7 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		}
 		if f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler) {
 			ignored := false
-			for _, tag := range []string{"env", "default", "oneof", "sep"} {
+			for _, tag := range []string{"env", "default", "oneof", "sep", "file"} {
 				if _, ok := f.Tag.Lookup(tag); ok {
 					ignored = true
 					l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on a nested struct, use prefix", f.Name, tag))
@@ -291,16 +341,16 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		l.loadField(f, fv, pre)
 	}
 	// Only validate a struct whose own fields loaded, so its Validate never sees half-filled data.
-	if len(l.errs) == before {
+	if len(l.errs) == before && l.vars == nil {
 		if err := validate(v); err != nil {
 			l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", t, err))
 		}
 	}
 }
 
-// lookupField finds the raw value of f from its variable names, then its default.
-// ok is false when neither exists; keys are the names it tried.
-func (l *loader) lookupField(f reflect.StructField, prefix string) (key, raw string, keys []string, ok bool) {
+// keys returns the variable names of f, in order, and for a file:"true" field the matching
+// NAME_FILE names, which hold a path to read the value from.
+func (l *loader) keys(f reflect.StructField, prefix string) (keys, fileKeys []string) {
 	// Empty names (env:"X,") are skipped, so a stray comma cannot make the field read the bare prefix.
 	var names []string
 	for _, n := range strings.Split(f.Tag.Get("env"), ",") {
@@ -311,29 +361,95 @@ func (l *loader) lookupField(f reflect.StructField, prefix string) (key, raw str
 	if len(names) == 0 {
 		names = []string{screamingSnake(f.Name)}
 	}
-	keys = make([]string, len(names))
-	for i, n := range names {
-		keys[i] = join(prefix, n)
+	name := func(k string) string {
 		if l.rename != nil {
-			keys[i] = l.rename(splitWords(keys[i]))
+			return l.rename(splitWords(k))
+		}
+		return k
+	}
+	for _, n := range names {
+		keys = append(keys, name(join(prefix, n)))
+		if f.Tag.Get("file") == "true" {
+			fileKeys = append(fileKeys, name(join(join(prefix, n), "FILE")))
 		}
 	}
+	return keys, fileKeys
+}
+
+// lookupField finds the raw value of f from its variable names, then its default.
+// ok is false when neither exists; err is set when a NAME_FILE file cannot be read.
+func (l *loader) lookupField(f reflect.StructField, keys, fileKeys []string) (key, raw string, ok bool, err error) {
 	// Every name in the real environment before any name in the .env file, so a variable set on
 	// the machine always beats the file, whatever the order of fallback names.
-	for _, k := range keys {
-		if raw, ok = os.LookupEnv(k); ok {
-			return k, raw, keys, true
-		}
-	}
-	for _, k := range keys {
-		if raw, ok = l.file[k]; ok {
-			return k, raw, keys, true
+	for _, get := range []func(string) (string, bool){l.getenv, func(k string) (string, bool) { v, ok := l.file[k]; return v, ok }} {
+		for i, k := range keys {
+			if raw, ok = get(k); ok {
+				return k, raw, true, nil
+			}
+			if fileKeys == nil {
+				continue
+			}
+			if path, ok := get(fileKeys[i]); ok {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					// The path is the variable's value, so it stays out of the message too.
+					return fileKeys[i], "", true, quiet{"cannot read file", err}
+				}
+				return fileKeys[i], strings.TrimRight(string(b), "\r\n"), true, nil
+			}
 		}
 	}
 	if def, ok := f.Tag.Lookup("default"); ok {
-		return keys[0] + " (default)", def, keys, true
+		return keys[0] + " (default)", def, true, nil
 	}
-	return "", "", keys, false
+	return "", "", false, nil
+}
+
+// describe records f for Usage; typ is what to show as its type.
+func (l *loader) describe(f reflect.StructField, prefix, typ string, pointer bool) {
+	def, hasDef := f.Tag.Lookup("default")
+	*l.vars = append(*l.vars, Var{
+		Names:      tried(l.keys(f, prefix)),
+		Type:       typ,
+		Default:    def,
+		HasDefault: hasDef,
+		Required:   !hasDef && !pointer,
+		Variant:    l.variant,
+	})
+}
+
+// tried lists names in the order lookupField tries them: each name, then its NAME_FILE.
+func tried(keys, fileKeys []string) []string {
+	if fileKeys == nil {
+		return keys
+	}
+	var names []string
+	for i := range keys {
+		names = append(names, keys[i], fileKeys[i])
+	}
+	return names
+}
+
+// lookup finds the value of f and reports a missing, empty or unreadable one. ok is true only
+// when there is a value to load; an unset pointer field is not an error.
+func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (key, raw string, ok bool) {
+	keys, fileKeys := l.keys(f, prefix)
+	key, raw, found, err := l.lookupField(f, keys, fileKeys)
+	_, hasDefault := f.Tag.Lookup("default")
+	switch {
+	case err != nil:
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+	case !found:
+		if v.Kind() != reflect.Pointer {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(tried(keys, fileKeys), " or ")))
+		}
+	case raw == "" && v.Kind() != reflect.Pointer && !hasDefault:
+		// Set but empty (DB_HOST=) is almost always a deployment mistake; default:"" allows it.
+		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
+	default:
+		return key, raw, true
+	}
+	return "", "", false
 }
 
 func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string) {
@@ -364,11 +480,12 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		sep = s
 	}
 
-	key, raw, keys, ok := l.lookupField(f, prefix)
+	if l.vars != nil {
+		l.describe(f, prefix, v.Type().String(), v.Kind() == reflect.Pointer)
+		return
+	}
+	key, raw, ok := l.lookup(f, v, prefix)
 	if !ok {
-		if v.Kind() != reflect.Pointer {
-			l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(keys, " or ")))
-		}
 		return
 	}
 
@@ -413,11 +530,14 @@ func isVariantSet(t reflect.Type) bool {
 
 // loadVariant reads the selecting variable for f and loads only the matching variant field of v.
 func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix string) {
-	key, raw, keys, ok := l.lookupField(f, prefix)
-	if !ok {
-		l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(keys, " or ")))
-		return
+	var key, raw string
+	if l.vars == nil {
+		var ok bool
+		if key, raw, ok = l.lookup(f, v, prefix); !ok {
+			return
+		}
 	}
+	outer := prefix
 	prefix = join(prefix, f.Tag.Get("prefix"))
 	t := v.Type()
 	var options []string
@@ -443,6 +563,25 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 				match = i
 			}
 		}
+	}
+	if l.vars != nil {
+		l.describe(f, outer, "one of "+strings.Join(options, ", "), false)
+		// Usage lists the variables of every variant, each marked with the names that select it.
+		outerVariant := l.variant
+		for i := range t.NumField() {
+			vf := t.Field(i)
+			names, ok := vf.Tag.Lookup("variant")
+			if !ok {
+				continue
+			}
+			if names == "" {
+				names = vf.Name
+			}
+			l.variant = names
+			l.loadStruct(reflect.New(vf.Type.Elem()).Elem(), join(prefix, vf.Tag.Get("prefix")))
+		}
+		l.variant = outerVariant
+		return
 	}
 	if match < 0 {
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: value matches no variant of %s", key, strings.Join(options, ", ")))
