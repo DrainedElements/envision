@@ -683,7 +683,7 @@ func (l *loader) loadField(name string, f reflect.StructField, v reflect.Value, 
 				}
 			}
 		} else if !slices.Contains(allowed, raw) {
-			l.errs = append(l.errs, fmt.Errorf("envision: %s: value is not one of %s", key, oneof))
+			l.fail(f, key, raw, fmt.Errorf("value is not one of %s", oneof))
 			return
 		}
 	}
@@ -694,7 +694,7 @@ func (l *loader) loadField(name string, f reflect.StructField, v reflect.Value, 
 		err = setValue(v, raw, sep)
 	}
 	if err != nil {
-		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+		l.fail(f, key, raw, err)
 		return
 	}
 	// Items first, so a Validate on the whole slice or map never sees an invalid item.
@@ -703,6 +703,20 @@ func (l *loader) loadField(name string, f reflect.StructField, v reflect.Value, 
 	} else if err := validate(v); err != nil {
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
 	}
+}
+
+// fail reports err for the value raw of f, read from key. An empty variable gets its own message:
+// PORT= skips the default, and a parse or oneof error alone would not say so.
+func (l *loader) fail(f reflect.StructField, key, raw string, err error) {
+	if raw != "" || strings.HasSuffix(key, " (default)") {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+		return
+	}
+	hint := "use the default"
+	if _, ok := f.Tag.Lookup("default"); !ok {
+		hint = "leave it nil" // only a pointer gets here without a default
+	}
+	l.errs = append(l.errs, quiet{fmt.Sprintf("envision: %s is empty, unset it to %s", key, hint), err})
 }
 
 // validateItems runs Validate on each item of a slice and each key and value of a map, so

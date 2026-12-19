@@ -1200,6 +1200,28 @@ func TestEmptyValues(t *testing.T) {
 	}
 }
 
+func TestEmptyNotParsed(t *testing.T) {
+	type cfg struct {
+		Port    int           `default:"8080"`
+		Timeout time.Duration `default:"5s"`
+		Retries *int
+		Mode    string `oneof:"dev,prod" default:"dev"`
+		Zero    int    `default:""` // a bad default stays a parse error: unsetting would not help
+	}
+	_, err := Load[cfg](Source(map[string]string{"PORT": "", "TIMEOUT": "", "RETRIES": "", "MODE": ""}))
+	want := "envision: PORT is empty, unset it to use the default\n" +
+		"envision: TIMEOUT is empty, unset it to use the default\n" +
+		"envision: RETRIES is empty, unset it to leave it nil\n" +
+		"envision: MODE is empty, unset it to use the default\n" +
+		"envision: ZERO (default): strconv.ParseInt: invalid syntax"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got\n%v\nwant\n%v", err, want)
+	}
+	if !errors.Is(err, strconv.ErrSyntax) {
+		t.Fatal("the parse error must stay in the chain")
+	}
+}
+
 type usageValidated struct{ N int }
 
 func (usageValidated) Validate() error { return errors.New("must not run") }

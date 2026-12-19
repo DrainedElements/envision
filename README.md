@@ -292,9 +292,9 @@ level would be split with the same separator. Use a type with `UnmarshalText` fo
 
 - An empty value must still parse: that works for strings, `[]byte`, slices and maps, but not
   for numbers, durations or most `UnmarshalText` types, so `PORT=` on a `*int` is an error, not
-  `nil`.
+  `nil`: `PORT is empty, unset it to leave it nil`.
 - Set but empty counts as set, so a default does not apply: `PORT=` on an `int` with
-  `default:"8080"` is an error, not 8080. Unset the variable to get the default.
+  `default:"8080"` is an error, not 8080: `PORT is empty, unset it to use the default`.
 - For a slice or map, a value of only spaces is as empty as `""`.
 
 ### Whitespace
