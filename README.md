@@ -107,11 +107,13 @@ The file is only read by envision. It is not added to the process environment, s
 
 ```sh
 # comments and blank lines are skipped
-export HOST=localhost       # "export " is allowed; " #" starts a comment
+export HOST=localhost       # "export" is allowed; " #" starts a comment
 NAME="quoted # value"       # quotes are removed and keep # as text
 TOKEN=abc#123               # "#" without a space before it is part of the value
+API_KEY=                    # empty: a comment right after "=" is still a comment
 ```
 
+A key that is empty or contains spaces is an error, with the line number.
 Not supported: escape sequences, multi-line values.
 
 ## Nested structs

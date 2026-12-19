@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export " is
+// readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export" is
 // allowed, a quoted value ends at its closing quote, and an unquoted value ends at " #".
 // shortcut: no escapes or multi-line values; add them if a real .env needs them.
 func readDotenv(path string) (map[string]string, error) {
@@ -24,25 +24,34 @@ func readDotenv(path string) (map[string]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		k, v, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
+		if rest, ok := strings.CutPrefix(line, "export"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			line = strings.TrimSpace(rest)
+		}
+		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			return nil, fmt.Errorf("envision: %s:%d: missing '='", path, n)
 		}
-		v = strings.TrimSpace(v)
-		if len(v) > 0 && (v[0] == '"' || v[0] == '\'') {
-			if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
-				v = v[1 : end+1] // anything after the closing quote is a comment
+		// A key that is empty or holds spaces could never match a variable, so it is an error.
+		if k = strings.TrimSpace(k); k == "" || strings.ContainsAny(k, " \t") {
+			return nil, fmt.Errorf("envision: %s:%d: invalid key", path, n)
+		}
+		if t := strings.TrimSpace(v); len(t) > 0 && (t[0] == '"' || t[0] == '\'') {
+			v = t
+			if end := strings.IndexByte(t[1:], t[0]); end >= 0 {
+				v = t[1 : end+1] // anything after the closing quote is a comment
 			}
-		} else if i := strings.IndexAny(v, " \t"); i >= 0 {
-			// The first space or tab followed by # starts a comment: HOST=localhost # main db
-			for ; i < len(v); i++ {
+		} else {
+			// A # with a space or tab before it starts a comment, also right after "=":
+			// "HOST=localhost # main db" and "API_KEY= # fill in" (empty). Search before trimming.
+			for i := 1; i < len(v); i++ {
 				if v[i] == '#' && (v[i-1] == ' ' || v[i-1] == '\t') {
-					v = strings.TrimSpace(v[:i])
+					v = v[:i]
 					break
 				}
 			}
+			v = strings.TrimSpace(v)
 		}
-		vals[strings.TrimSpace(k)] = v
+		vals[k] = v
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("envision: %s: %w", path, err)

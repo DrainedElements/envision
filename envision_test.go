@@ -592,3 +592,21 @@ func TestOneofSlice(t *testing.T) {
 		t.Errorf("invalid: got %v", err)
 	}
 }
+
+// Third audit fixes: a comment right after "=" leaves the value empty, "export" may be followed
+// by a tab, and keys with spaces or no name are errors instead of being silently unmatched.
+func TestDotenvEmptyValueCommentsAndKeys(t *testing.T) {
+	got, err := readDotenv(writeFile(t, "API_KEY=   # set me\nB= #\nC=#literal\nexport\tD=tab-export\nexport=plain-key\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"API_KEY": "", "B": "", "C": "#literal", "D": "tab-export", "export": "plain-key"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	for _, bad := range []string{"MY KEY=1", "=x", "TAB\tKEY=1"} {
+		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: invalid key") {
+			t.Errorf("%q: got %v", bad, err)
+		}
+	}
+}
