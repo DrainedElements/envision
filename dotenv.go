@@ -34,8 +34,8 @@ func readDotenv(path string) (map[string]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("envision: %s:%d: missing '='", path, n)
 		}
-		// A key that is empty or holds spaces could never match a variable, so it is an error.
-		if k = strings.TrimSpace(k); k == "" || strings.ContainsAny(k, " \t") {
+		// A key that is empty or holds spaces or quotes could never match a variable, so it is an error.
+		if k = strings.TrimSpace(k); k == "" || strings.ContainsAny(k, " \t\"'") {
 			return nil, fmt.Errorf("envision: %s:%d: invalid key", path, n)
 		}
 		// The later line would silently win, as with a repeated map key. The key is a name, not

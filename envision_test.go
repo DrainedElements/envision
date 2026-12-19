@@ -933,7 +933,7 @@ func TestDotenvEmptyValueCommentsAndKeys(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	for _, bad := range []string{"MY KEY=1", "=x", "TAB\tKEY=1"} {
+	for _, bad := range []string{"MY KEY=1", "=x", "TAB\tKEY=1", `"QUOTED"=1`, "'SINGLE'=1"} {
 		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: invalid key") {
 			t.Errorf("%q: got %v", bad, err)
 		}
