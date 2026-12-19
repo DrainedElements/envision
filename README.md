@@ -228,9 +228,11 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
 
 ## Supported types
 
-- `string`, `bool`, all ints, uints and floats. Numbers are base 10: `0x1F90` and `1_000` are
-  errors. A `bool` accepts `true`, `TRUE`, `True`, `t`, `T`, `1` and the same forms of false
-  (`false`, `f`, `0`, …); `yes`, `no`, `on` and `off` are errors.
+- `string`, `bool`, all ints, uints and floats. Ints and uints are base 10: `0x1F90` and `1_000`
+  are errors. Floats read what `strconv.ParseFloat` accepts, so `1_000`, hex (`0x1p4`), `Inf` and
+  `NaN` load too; to reject them, give the field a named type with a `Validate` method, or check
+  it in the struct's `Validate`. A `bool` accepts `true`, `TRUE`, `True`, `t`, `T`, `1` and the
+  same forms of false (`false`, `f`, `0`, …); `yes`, `no`, `on` and `off` are errors.
 - `time.Duration` (`5s`, `1h30m`). A named type like `type Timeout time.Duration` reads as a
   plain number of nanoseconds; give it an `UnmarshalText` method or a `parse` tag instead.
 - pointers: optional, `nil` when unset
