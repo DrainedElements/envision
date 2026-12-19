@@ -39,17 +39,18 @@ func (p positive) Validate() error {
 }
 
 type config struct {
-	Port     int      `env:"PORT,HTTP_PORT" default:"8080"`
-	Hosts    []string `sep:";"`
-	Labels   map[string]int
-	DB       dbConfig      `prefix:"DB"`
-	Mode     string        `oneof:"dev,prod" default:"dev"`
-	Timeout  time.Duration `default:"5s"`
-	Secret   string        `noprefix:"true"`
-	Token    *string
-	Addr     netip.Addr // TextUnmarshaler
-	Workers  positive   `default:"4"`
-	Skipped  string     `env:"-"`
+	Port    int      `env:"PORT,HTTP_PORT" default:"8080"`
+	Hosts   []string `sep:";"`
+	Labels  map[string]int
+	DB      dbConfig      `prefix:"DB"`
+	Mode    string        `oneof:"dev,prod" default:"dev"`
+	Timeout time.Duration `default:"5s"`
+	Secret  string        `noprefix:"true"`
+	Token   *string
+	Addr    netip.Addr // TextUnmarshaler
+	Workers positive   `default:"4"`
+	Skipped string     `env:"-"`
+	//lint:ignore U1000 checks that unexported fields are skipped
 	internal string
 }
 
@@ -399,6 +400,35 @@ func TestBadVariantFieldAlwaysReported(t *testing.T) {
 	}]()
 	if err == nil || !strings.Contains(err.Error(), "Dev: variant field must be a pointer") {
 		t.Errorf("unset: got %v", err)
+	}
+}
+
+type retryFixed struct{}
+
+type retryBackoff struct {
+	Then retry `default:"fixed"`
+}
+
+type retry struct {
+	Fixed   *retryFixed   `variant:"fixed"`
+	Backoff *retryBackoff `variant:"backoff" prefix:"B"`
+}
+
+// A variant set reachable from its own variant would make Usage walk forever.
+func TestVariantSetContainsItself(t *testing.T) {
+	type cfg struct {
+		Retry retry `default:"fixed"`
+	}
+	const want = "variant set envision.retry contains itself"
+	if _, err := Usage[cfg](); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Usage: got %v", err)
+	}
+	if _, err := Load[cfg](Source(map[string]string{"RETRY": "backoff"})); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Load: got %v", err)
+	}
+	// Not reached: the chosen variant does not hold the set again.
+	if _, err := Load[cfg](Source(map[string]string{})); err != nil {
+		t.Errorf("Load fixed: got %v", err)
 	}
 }
 

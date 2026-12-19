@@ -221,6 +221,7 @@ type loader struct {
 	dotenv  string
 	file    map[string]string
 	errs    []error
+	sets    []reflect.Type // variant sets being loaded, outermost first
 }
 
 // Load fills a T from the environment and returns it. T must be a struct; its fields are
@@ -641,6 +642,14 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 	outer := prefix
 	prefix = join(prefix, f.Tag.Get("prefix"))
 	t := v.Type()
+	// A variant holding its own set again would make Usage, which walks every variant, never end.
+	if slices.Contains(l.sets, t) {
+		keys, _ := l.keys(f, outer)
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: variant set %s contains itself", keys[0], t))
+		return
+	}
+	l.sets = append(l.sets, t)
+	defer func() { l.sets = l.sets[:len(l.sets)-1] }()
 	var options []string
 	var fields []int                       // fields[i] is the variant field options[i] selects
 	labels := make([]string, t.NumField()) // labels[i]: the names that select field i, for Usage
