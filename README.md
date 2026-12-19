@@ -150,8 +150,8 @@ TOKEN=abc#123               # "#" without a space before it is part of the value
 API_KEY=                    # empty: a comment right after "=" is still a comment
 ```
 
-A key that is empty or contains spaces, or a quote with no closing quote, is an error, with the
-line number.
+A key that is empty or contains spaces, a quote with no closing quote, or text after the closing
+quote other than a comment (`"ab\"cd"`, `"a"b`) is an error, with the line number.
 Not supported: escape sequences, multi-line values.
 
 ### Source
@@ -257,7 +257,10 @@ A parser handles the whole value; to parse each item of a slice or map, give the
 
 ## Validation
 
-Any field or struct with a `Validate() error` method is checked after loading:
+Any field or struct with a `Validate() error` method is checked after loading. So is each item of
+a slice and each key and value of a map: `[]Port` is checked like `Port`. Items are checked
+before a `Validate` on the whole slice or map. A pointer-receiver `Validate` may change the value
+it checks, except for a map key, which cannot be changed in place.
 
 ```go
 type Port int
@@ -285,7 +288,8 @@ func (c Config) Validate() error {
 
 A struct's `Validate` only runs when all its fields loaded, so it never sees half-filled data.
 The `Validate` of an embedded struct can run twice, for itself and again as its parent's promoted
-method, so keep `Validate` free of side effects.
+method. Changing the value is fine if doing it twice gives the same result (lowercasing is), but
+avoid other side effects such as logging or counting.
 
 ## Variants
 
@@ -394,7 +398,8 @@ func (s Storage) Validate() error {
   pointer to a struct. A field that is not is an error, whichever variant is chosen and even
   when the selector is unset.
 - `variant:"a,b"` lists the values that select it; an empty `variant:""` uses the field name.
-  Empty names from a stray comma (`variant:"a,"`) are skipped.
+  Empty names from a stray comma (`variant:"a,"`) are skipped; a tag with no names at all
+  (`variant:" , "`) is an error, as nothing could select it.
   A name used by two variants is an error, as the second could never be chosen.
 - A variant set holds only variant fields. A plain field in it would never be loaded, so it is an
   error; put shared settings next to the set instead. Unexported fields and fields tagged

@@ -1,9 +1,11 @@
-// Validation: Validate() methods on a field type and on the whole struct, plus oneof.
+// Validation: Validate() methods on a field type, on each slice item and on the whole struct,
+// plus oneof.
 //
 //	go run ./examples/validation
-//	PORT=70000 go run ./examples/validation        // field check fails
-//	ADMIN=mallory go run ./examples/validation     // struct check fails
-//	ENV=staging go run ./examples/validation       // oneof fails
+//	PORT=70000 go run ./examples/validation               // field check fails
+//	BACKUP_PORTS=9000,70000 go run ./examples/validation  // each slice item is checked: "item 1: …"
+//	ADMIN=mallory go run ./examples/validation            // struct check fails
+//	ENV=staging go run ./examples/validation              // oneof fails
 package main
 
 import (
@@ -25,10 +27,11 @@ func (p Port) Validate() error {
 }
 
 type Config struct {
-	Port  Port     `default:"8080"`
-	Env   string   `oneof:"dev,prod" default:"dev"`
-	Admin string   `default:"alice"`
-	Users []string `default:"alice,bob"`
+	Port        Port     `default:"8080"`
+	BackupPorts []Port   `default:"9000"` // Validate runs on each item too
+	Env         string   `oneof:"dev,prod" default:"dev"`
+	Admin       string   `default:"alice"`
+	Users       []string `default:"alice,bob"`
 }
 
 // Validate checks rules that span several fields. It runs only when every field loaded.

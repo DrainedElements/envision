@@ -23,9 +23,10 @@
 //	env      variable names, comma separated; later names are fallbacks. "-" skips the field.
 //	default  value used when no variable is set. Parsed and validated like a real value.
 //	sep      separator for slices and maps (default ",").
-//	prefix   on a nested struct field: prefix added to every variable inside it.
+//	prefix   on a nested struct, variant set or variant: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
-//	oneof    comma separated list of allowed values. On a slice, each item is checked; not on a map.
+//	oneof    comma separated list of allowed values. On a slice, each item is checked. Not on
+//	         a map or a variant set.
 //	parse    name of a function registered with [Parser]; it parses the value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
 //	file     "true" also accepts NAME_FILE, a path to a file holding the value (see Values).
@@ -48,7 +49,8 @@
 // Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and []byte holds
 // the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
 // [Parser] registers functions for anything else. Any field or struct with a Validate()
-// error method (see [Validator]) is checked after loading.
+// error method (see [Validator]) is checked after loading, and so is each item of a slice or
+// map.
 //
 // # Variants
 //
@@ -97,7 +99,8 @@ import (
 	"unsafe"
 )
 
-// Validator is implemented by fields or structs that check themselves after loading.
+// Validator is implemented by fields, slice and map items, or structs that check themselves
+// after loading.
 type Validator interface {
 	Validate() error
 }
@@ -540,9 +543,59 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
 		return
 	}
-	if err := validate(v); err != nil {
+	// Items first, so a Validate on the whole slice or map never sees an invalid item.
+	if err := validateItems(v); err != nil {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+	} else if err := validate(v); err != nil {
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
 	}
+}
+
+// validateItems runs Validate on each item of a slice and each key and value of a map, so
+// []Port is checked like Port.
+func validateItems(v reflect.Value) error {
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	switch {
+	case isList(v.Type()):
+		for i := range v.Len() {
+			if err := validate(v.Index(i)); err != nil {
+				return fmt.Errorf("item %d: %w", i, err)
+			}
+		}
+	case isMap(v.Type()):
+		if v.IsNil() {
+			return nil // nothing to check, and a nil map from a Parser must stay nil
+		}
+		// No index or key in errors: map order is random, and keys are values.
+		// Checked values go into a new map, keeping what a pointer-receiver Validate changed, as
+		// for slice items. Writing into the map being read could add entries (a NaN key never
+		// matches itself).
+		checked := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for k, x := range v.Seq2() {
+			if err := validate(addressable(k)); err != nil {
+				return fmt.Errorf("map key: %w", err)
+			}
+			c := addressable(x)
+			if err := validate(c); err != nil {
+				return fmt.Errorf("map value: %w", err)
+			}
+			checked.SetMapIndex(k, c)
+		}
+		v.Set(checked)
+	}
+	return nil
+}
+
+// addressable copies x, as map entries are not addressable and validate needs that.
+func addressable(x reflect.Value) reflect.Value {
+	c := reflect.New(x.Type()).Elem()
+	c.Set(x)
+	return c
 }
 
 func isVariantSet(t reflect.Type) bool {

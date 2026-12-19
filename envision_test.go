@@ -259,6 +259,12 @@ E=tab	#comment
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
+	// Text after the closing quote would be dropped: an escape (not supported) or a shell-style join.
+	for _, bad := range []string{`F="ab\"cd"`, `F="http://x"/path`} {
+		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: text after closing quote") {
+			t.Errorf("%q: got %v", bad, err)
+		}
+	}
 	// A missing closing quote is a typo; keeping the quote in the value would hide it.
 	for _, bad := range []string{`F="unclosed`, `F='unclosed`} {
 		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: missing closing quote") || strings.Contains(err.Error(), "unclosed") {
@@ -619,6 +625,61 @@ func TestCaseEmptyWord(t *testing.T) {
 	}
 	if got := CamelCase([]string{"", "b"}); got != "b" {
 		t.Errorf("CamelCase: got %q", got)
+	}
+}
+
+// Validate runs on each item of a slice and each key and value of a map, as on a field.
+func TestValidateItems(t *testing.T) {
+	type cfg struct {
+		Ps *[]positive         `default:"1"`
+		Ks map[positive]int    `default:"1=1"`
+		Vs map[string]positive `default:"a=1"`
+	}
+	if _, err := Load[cfg](Source(nil)); err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+	_, err := Load[cfg](Source(map[string]string{"PS": "1,-5", "KS": "-1=1", "VS": "a=-1"}))
+	for _, want := range []string{"PS: item 1: must be positive", "KS: map key: must be positive", "VS: map value: must be positive"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+type lowered string
+
+func (s *lowered) Validate() error { *s = lowered(strings.ToLower(string(*s))); return nil }
+
+type checkedList []positive
+
+func (checkedList) Validate() error { return errors.New("list check") }
+
+// A pointer-receiver Validate changes slice items and map values alike, and items are checked
+// before the whole list, so the exact error is the one reported.
+func TestValidateItemsOrderAndChanges(t *testing.T) {
+	c, err := Load[struct {
+		S []lowered
+		M map[string]lowered
+	}](Source(map[string]string{"S": "GOLD", "M": "a=GOLD"}))
+	if err != nil || c.S[0] != "gold" || c.M["a"] != "gold" {
+		t.Errorf("changes: got %+v, %v", c, err)
+	}
+	// Writing back must not add entries: a NaN key never matches itself.
+	n, err := Load[struct{ M map[float64]string }](Source(map[string]string{"M": "NaN=a"}))
+	if err != nil || len(n.M) != 1 {
+		t.Errorf("NaN key: got %v, %v", n.M, err)
+	}
+	// A nil map from a Parser stays nil, not an empty map.
+	none := Parser("none", func(string) (map[string]positive, error) { return nil, nil })
+	z, err := Load[struct {
+		M map[string]positive `parse:"none"`
+	}](Source(map[string]string{"M": "x"}), none)
+	if err != nil || z.M != nil {
+		t.Errorf("nil map: got %#v, %v", z.M, err)
+	}
+	_, err = Load[struct{ L checkedList }](Source(map[string]string{"L": "1,-5"}))
+	if err == nil || !strings.Contains(err.Error(), "L: item 1: must be positive") || strings.Contains(err.Error(), "list check") {
+		t.Errorf("order: got %v", err)
 	}
 }
 

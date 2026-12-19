@@ -8,8 +8,8 @@ import (
 )
 
 // readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export" is
-// allowed, a quoted value ends at its closing quote (a missing one is an error), and an
-// unquoted value ends at " #".
+// allowed, a quoted value ends at its closing quote (a missing one, or text after it other than a
+// comment, is an error), and an unquoted value ends at " #".
 // shortcut: no escapes or multi-line values; add them if a real .env needs them.
 func readDotenv(path string) (map[string]string, error) {
 	f, err := os.Open(path)
@@ -42,7 +42,12 @@ func readDotenv(path string) (map[string]string, error) {
 			if end < 0 {
 				return nil, fmt.Errorf("envision: %s:%d: missing closing quote", path, n)
 			}
-			v = t[1 : end+1] // anything after the closing quote is a comment
+			// After the closing quote only a comment may follow. Other text means an escape
+			// (not supported) or a shell-style "a"b join, and dropping it would load a wrong value.
+			if rest := strings.TrimSpace(t[end+2:]); rest != "" && rest[0] != '#' {
+				return nil, fmt.Errorf("envision: %s:%d: text after closing quote", path, n)
+			}
+			v = t[1 : end+1]
 		} else {
 			// A # with a space or tab before it starts a comment, also right after "=":
 			// "HOST=localhost # main db" and "API_KEY= # fill in" (empty). Search before trimming.
