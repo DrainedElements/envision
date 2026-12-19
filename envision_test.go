@@ -721,14 +721,21 @@ func TestMustLoadPanics(t *testing.T) {
 	MustLoad[struct{ Host string }](Source(map[string]string{}))
 }
 
+type (
+	selfSlice []selfSlice
+	selfMap   map[string]selfMap
+)
+
 func TestNestedCollectionsRejected(t *testing.T) {
 	_, err := Load[struct {
 		A [][]string
 		B map[string][]int
 		C []map[string]int
 		D *[]*[]string
+		E selfSlice // a type that holds itself must fail, not recurse until the stack overflows
+		F selfMap
 	}]()
-	for _, f := range []string{"A", "B", "C", "D"} {
+	for _, f := range []string{"A", "B", "C", "D", "E", "F"} {
 		if err == nil || !strings.Contains(err.Error(), "field "+f+": unsupported type") {
 			t.Errorf("field %s: got %v", f, err)
 		}

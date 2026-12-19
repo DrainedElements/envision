@@ -487,6 +487,9 @@ func (s Storage) Validate() error {
   on it is an error.
 - A variant set must be a value field. `*Storage` is an error, and so is `Load[Storage]()`,
   as there is no variable to select with.
+- `Load` checks only the chosen variant's fields, so a setup mistake in another variant (an
+  empty `sep`, an unregistered parser) shows up only when that variant is chosen. `Usage` checks
+  every variant: call `Usage[Config]()` in a test to catch them all.
 - An unknown value is an error. The default applies only when the variable is unset, and a
   value set to empty is an error (`STORAGE is empty`).
 - The selector takes `env`, `default`, `file`, `prefix` and `noprefix`; `oneof` or `sep` on it

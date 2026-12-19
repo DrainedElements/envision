@@ -1057,10 +1057,11 @@ func supported(t reflect.Type) bool {
 		// **T only adds a level nobody needs; a parser may still return one, and validate handles it.
 		return t.Elem().Kind() != reflect.Pointer && supported(t.Elem())
 	case reflect.Slice:
-		return t.Elem().Kind() == reflect.Uint8 || (supported(t.Elem()) && !isList(t.Elem()) && !isMap(t.Elem()))
+		// Collection checks first: they also stop a type that holds itself (type rec []rec) before it recurses forever.
+		return t.Elem().Kind() == reflect.Uint8 || (!isList(t.Elem()) && !isMap(t.Elem()) && supported(t.Elem()))
 	case reflect.Map:
-		return supported(t.Key()) && !isList(t.Key()) && !isMap(t.Key()) &&
-			supported(t.Elem()) && !isList(t.Elem()) && !isMap(t.Elem())
+		return !isList(t.Key()) && !isMap(t.Key()) && supported(t.Key()) &&
+			!isList(t.Elem()) && !isMap(t.Elem()) && supported(t.Elem())
 	}
 	return false
 }
