@@ -8,7 +8,7 @@ go run ./examples/basic
 PORT=9000 go run ./examples/basic
 ```
 
-The comment at the top of each `main.go` lists the variables it reads and commands to try.
+The comment at the top of each `main.go` lists commands to try.
 
 | Example | Shows |
 |---|---|

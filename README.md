@@ -127,6 +127,10 @@ used exactly as written.
 | `LowerCase` | `appdatabaseurl` |
 | `UpperCase` | `APPDATABASEURL` |
 
+A case is a plain `func(words []string) string`, so you can write your own. It gets the words of
+the whole name, such as `[APP DATABASE URL]`. Words keep the case they had: derived names are
+upper case, names from an `env` tag stay as written (`env:"MyTag"` gives `[My Tag]`).
+
 ### Dotenv
 
 Real environment variables win; the file only fills gaps. A missing file is an error.

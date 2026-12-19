@@ -105,13 +105,15 @@ type Validator interface {
 	Validate() error
 }
 
-// Option configures Load.
+// Option configures [Load] and [Usage].
 type Option func(*loader)
 
-// Prefix is put in front of every variable name, joined with "_".
+// Prefix is put in front of every variable name, joined with "_". A trailing "_" in p is
+// ignored, so Prefix("APP_") reads APP_PORT, not APP__PORT.
 func Prefix(p string) Option { return func(l *loader) { l.prefix = p } }
 
-// Dotenv reads a .env file. Real environment variables win over its values.
+// Dotenv reads a .env file. Real environment variables win over its values. A missing file
+// is an error for [Load]; [Usage] ignores this option.
 func Dotenv(path string) Option { return func(l *loader) { l.dotenv = path } }
 
 // Source reads variables from env instead of the process environment, for example in tests.
@@ -125,17 +127,19 @@ func Source(env map[string]string) Option {
 // RenameAll writes every variable name in the given case.
 func RenameAll(c Case) Option { return func(l *loader) { l.rename = c } }
 
-// Case joins the words of a variable name.
+// Case joins the words of a variable name: Prefix("APP") with the field DatabaseURL gives
+// [APP DATABASE URL]. Words keep the case they had: derived names are upper case, names from
+// an env tag stay as written (env:"MyTag" gives [My Tag]). Use a case such as [KebabCase], or
+// write your own.
 type Case func(words []string) string
 
-func joinCase(sep string, word func(string) string) Case {
-	return func(words []string) string {
-		out := make([]string, len(words))
-		for i, w := range words {
-			out[i] = word(w)
-		}
-		return strings.Join(out, sep)
+// joinWords applies word to each word and joins them with sep.
+func joinWords(words []string, sep string, word func(string) string) string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = word(w)
 	}
+	return strings.Join(out, sep)
 }
 
 func title(w string) string {
@@ -147,19 +151,32 @@ func title(w string) string {
 	return string(r)
 }
 
-// Cases for [RenameAll]. Each comment shows Prefix("APP") with the field DatabaseURL.
-var (
-	SnakeCase          Case = joinCase("_", strings.ToLower) // app_database_url
-	ScreamingSnakeCase Case = joinCase("_", strings.ToUpper) // APP_DATABASE_URL
-	KebabCase          Case = joinCase("-", strings.ToLower) // app-database-url
-	ScreamingKebabCase Case = joinCase("-", strings.ToUpper) // APP-DATABASE-URL
-	LowerCase          Case = joinCase("", strings.ToLower)  // appdatabaseurl
-	UpperCase          Case = joinCase("", strings.ToUpper)  // APPDATABASEURL
-	PascalCase         Case = joinCase("", title)            // AppDatabaseUrl
-	CamelCase          Case = camel                          // appDatabaseUrl
-)
+// The cases for [RenameAll] are functions, not variables, so no code can change them for
+// everyone.
 
-func camel(words []string) string {
+// SnakeCase writes [APP DATABASE URL] as app_database_url.
+func SnakeCase(words []string) string { return joinWords(words, "_", strings.ToLower) }
+
+// ScreamingSnakeCase writes [APP DATABASE URL] as APP_DATABASE_URL, the names envision derives by default.
+func ScreamingSnakeCase(words []string) string { return joinWords(words, "_", strings.ToUpper) }
+
+// KebabCase writes [APP DATABASE URL] as app-database-url.
+func KebabCase(words []string) string { return joinWords(words, "-", strings.ToLower) }
+
+// ScreamingKebabCase writes [APP DATABASE URL] as APP-DATABASE-URL.
+func ScreamingKebabCase(words []string) string { return joinWords(words, "-", strings.ToUpper) }
+
+// LowerCase writes [APP DATABASE URL] as appdatabaseurl.
+func LowerCase(words []string) string { return joinWords(words, "", strings.ToLower) }
+
+// UpperCase writes [APP DATABASE URL] as APPDATABASEURL.
+func UpperCase(words []string) string { return joinWords(words, "", strings.ToUpper) }
+
+// PascalCase writes [APP DATABASE URL] as AppDatabaseUrl.
+func PascalCase(words []string) string { return joinWords(words, "", title) }
+
+// CamelCase writes [APP DATABASE URL] as appDatabaseUrl.
+func CamelCase(words []string) string {
 	s := PascalCase(words)
 	if s == "" {
 		return s
