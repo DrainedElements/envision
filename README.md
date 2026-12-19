@@ -143,6 +143,17 @@ upper case, names from an `env` tag stay as written (`env:"MyTag"` gives `[My Ta
 Real environment variables win; the file only fills gaps. An empty path or a missing file is an
 error. Only one file is read: `Dotenv` given twice is an error, not a second file.
 
+To read `.env` only where it exists, such as on your own machine but not in production, leave
+the option `nil` when the file is missing:
+
+```go
+var dotenv envision.Option // nil is skipped
+if _, err := os.Stat(".env"); err == nil {
+    dotenv = envision.Dotenv(".env")
+}
+cfg, err := envision.Load[Config](dotenv)
+```
+
 | Variable is… | Value used |
 |---|---|
 | in the real environment and the file | the real environment's |
@@ -437,8 +448,8 @@ func (s Storage) Validate() error {
   as there is no variable to select with.
 - An unknown value is an error. The default applies only when the variable is unset, and a
   value set to empty is an error (`STORAGE is empty`).
-- The selector takes `env`, `default`, `file` and `prefix`; `oneof` or `sep` on it is an error,
-  since the variant names already are the allowed values.
+- The selector takes `env`, `default`, `file`, `prefix` and `noprefix`; `oneof` or `sep` on it
+  is an error, since the variant names already are the allowed values.
 - Variants can hold variant sets of their own, but not the set they belong to, directly or
   further down: `Usage` could never finish listing it, so it is an error.
 
