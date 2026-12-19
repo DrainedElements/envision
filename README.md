@@ -367,7 +367,8 @@ A struct's `Validate` only runs when all its fields loaded, so it never sees hal
 Its error names the struct type and, if it has one, its prefix: `envision: main.DB (prefix PRIMARY): …`.
 The `Validate` of an embedded struct can run twice, for itself and again as its parent's promoted
 method. Changing the value is fine if doing it twice gives the same result (lowercasing is), but
-avoid other side effects such as logging or counting.
+avoid other side effects such as logging or counting. An unexported embedded struct is checked
+only through its parent, so a parent with its own `Validate` hides the embedded one, as in Go.
 
 ## Variants
 

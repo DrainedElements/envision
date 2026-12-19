@@ -49,7 +49,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unsafe"
 )
 
 // Validator is implemented by fields, slice and map items, or structs that check themselves
@@ -910,14 +909,10 @@ func validate(v reflect.Value) error {
 		}
 		v = v.Elem()
 	}
-	ptr := v.Addr()
 	if !v.CanInterface() {
-		// An unexported embedded struct: reflect refuses Interface() on it, and its promoted
-		// Validate is lost if the parent has its own. Its memory is addressable and of this exact
-		// type, so a fresh pointer to it is safe and still lets pointer-receiver Validate mutate it.
-		ptr = reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr()))
+		return nil // an unexported embedded struct: its Validate runs through the parent, as Go promotes it
 	}
-	if x, ok := ptr.Interface().(Validator); ok {
+	if x, ok := v.Addr().Interface().(Validator); ok {
 		return x.Validate()
 	}
 	return nil
