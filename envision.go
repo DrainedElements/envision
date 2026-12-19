@@ -25,7 +25,7 @@
 //	sep      separator for slices and maps (default ",").
 //	prefix   on a nested struct field: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
-//	oneof    comma separated list of allowed values. On a slice, each item is checked.
+//	oneof    comma separated list of allowed values. On a slice, each item is checked; not on a map.
 //	parse    name of a function registered with [Parser]; it parses the value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
 //	file     "true" also accepts NAME_FILE, a path to a file holding the value (see Values).
@@ -482,6 +482,11 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		}
 		sep = s
 	}
+	if _, ok := f.Tag.Lookup("oneof"); ok && p == nil && isMap(v.Type()) {
+		// It would compare the whole "k=v,..." text, which no allowed value can match.
+		l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work on a map", f.Name))
+		return
+	}
 
 	if l.vars != nil {
 		l.describe(f, prefix, v.Type().String(), v.Kind() == reflect.Pointer)
@@ -536,23 +541,23 @@ func isVariantSet(t reflect.Type) bool {
 
 // loadVariant reads the selecting variable for f and loads only the matching variant field of v.
 func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix string) {
-	var key, raw string
-	if l.vars == nil {
-		var ok bool
-		if key, raw, ok = l.lookup(f, v, prefix); !ok {
-			return
+	ignored := false
+	for _, tag := range []string{"oneof", "sep"} {
+		if _, ok := f.Tag.Lookup(tag); ok {
+			ignored = true
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on a variant set", f.Name, tag))
 		}
-		if raw == "" { // even with a default: no variant can be named ""
-			l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
-			return
-		}
+	}
+	if ignored {
+		return
 	}
 	outer := prefix
 	prefix = join(prefix, f.Tag.Get("prefix"))
 	t := v.Type()
 	var options []string
-	match := -1
-	// Check every variant field before loading, so a bad one fails whichever value is chosen.
+	var fields []int // fields[i] is the variant field options[i] selects
+	// Check every variant field before reading the selector, so a bad one fails even when it is
+	// unset, and whichever value is chosen.
 	for i := range t.NumField() {
 		vf := t.Field(i)
 		names, isVariant := vf.Tag.Lookup("variant")
@@ -585,9 +590,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 				return
 			}
 			options = append(options, n)
-			if match < 0 && strings.EqualFold(n, raw) {
-				match = i
-			}
+			fields = append(fields, i)
 		}
 	}
 	if l.vars != nil {
@@ -612,10 +615,20 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		l.variant = outerVariant
 		return
 	}
+	key, raw, ok := l.lookup(f, v, outer)
+	if !ok {
+		return
+	}
+	if raw == "" { // even with a default: no variant can be named ""
+		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
+		return
+	}
+	match := slices.IndexFunc(options, func(o string) bool { return strings.EqualFold(o, raw) })
 	if match < 0 {
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: value matches no variant of %s", key, strings.Join(options, ", ")))
 		return
 	}
+	match = fields[match]
 	vf := t.Field(match)
 	before := len(l.errs)
 	p := reflect.New(vf.Type.Elem())

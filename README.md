@@ -85,9 +85,9 @@ Runnable examples for every feature are in [examples](examples).
 | `env:"A,B"` | Variable names, tried in order. `env:"-"` skips the field. |
 | `default:"…"` | Used when no variable is set. Parsed and validated like a real value. |
 | `sep:";"` | Separator for slices and maps (default `,`). |
-| `prefix:"DB"` | On a nested struct: prefix for every variable inside it. |
+| `prefix:"DB"` | On a nested struct, a variant set or a variant: prefix for every variable inside it. |
 | `noprefix:"true"` | Ignore all outer prefixes for this field. |
-| `oneof:"a,b"` | Allowed values. On a slice, each item is checked. |
+| `oneof:"a,b"` | Allowed values. On a slice, each item is checked; on a map it is an error. |
 | `parse:"name"` | Parse with a function registered by `envision.Parser`. See [Custom parsers](#custom-parsers). |
 | `variant:"prod,production"` | Names that select a variant. See [Variants](#variants). |
 | `file:"true"` | Also accept `NAME_FILE`, a path to a file holding the value. See [Secrets from files](#secrets-from-files). |
@@ -181,7 +181,8 @@ type Config struct {
 - The plain name wins when both are set.
 - Trailing newlines (`\n`, `\r\n`) in the file are dropped; anything else is kept as is.
 - Fallback names, prefixes and `RenameAll` apply: `env:"A,B"` accepts `A`, `A_FILE`, `B`, `B_FILE`.
-- `NAME_FILE` can be set in a `.env` file too.
+- `NAME_FILE` can be set in a `.env` file too. A relative path is read from the folder the program
+  runs in, not the `.env` file's folder, so prefer absolute paths.
 - An unreadable file is an error that names `NAME_FILE` but not the path.
 
 It is opt-in because many programs already use names like `LOG_FILE` for other things.
@@ -387,16 +388,20 @@ func (s Storage) Validate() error {
 ### Rules
 
 - Any struct with a `variant` tag on a field is a variant set. Every variant field must be a
-  pointer to a struct. A field that is not is an error, whichever variant is chosen.
+  pointer to a struct. A field that is not is an error, whichever variant is chosen and even
+  when the selector is unset.
 - `variant:"a,b"` lists the values that select it; an empty `variant:""` uses the field name.
   A name used by two variants is an error, as the second could never be chosen.
 - A variant set holds only variant fields. A plain field in it would never be loaded, so it is an
   error; put shared settings next to the set instead. Unexported fields and fields tagged
-  `env:"-"` are skipped, as everywhere else; an embedded struct is a plain field here too. A variant field itself must be exported.
+  `env:"-"` are skipped, as everywhere else; an embedded struct is a plain field here too.
+  A variant field itself must be exported.
 - A variant set must be a value field. `*Storage` is an error, and so is `Load[Storage]()`,
   as there is no variable to select with.
 - An unknown value is an error. The default applies only when the variable is unset, and a
   value set to empty is an error (`STORAGE is empty`).
+- The selector takes `env`, `default`, `file` and `prefix`; `oneof` or `sep` on it is an error,
+  since the variant names already are the allowed values.
 - Variants can hold variant sets of their own.
 
 Runnable: [examples/variants](examples/variants).
@@ -415,19 +420,20 @@ for _, v := range vars {
 
 Each `Var` has the names tried in order, the Go type (for a variant selector, `one of` its
 values), the default (`HasDefault` tells an empty default from none), whether it is required,
-and for variables inside a variant, the names that select it. It takes the same options as `Load`; `Dotenv` is ignored. Mistakes in the struct are
-returned as errors, as `Load` would report them.
+and for variables inside a variant, the names that select it. It takes the same options as
+`Load`; `Dotenv` is ignored. Mistakes in the struct are returned as errors, as `Load` would
+report them.
 
 ## Errors
 
 `Load` returns every problem at once, joined with `errors.Join`:
 
 ```
-envision: PORT: strconv.ParseInt: invalid syntax
+envision: PORT or HTTP_PORT is not set
+envision: WORKERS: strconv.ParseInt: invalid syntax
 envision: DB_HOST is not set
 envision: DB_USER is empty
 envision: MODE: value is not one of dev,prod
-envision: PORT or HTTP_PORT is not set
 ```
 
 Errors name the variable and the problem, never the value, since variables often hold secrets.
@@ -448,7 +454,8 @@ if errors.As(err, &parseErr) { … }
 Errors from your own `Validate` methods are shown as they are, so keep values out of those.
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
-unregistered parser, an empty `sep`, or a variant field that is not a pointer to a struct.
+unregistered parser, an empty `sep`, `oneof` on a map, a tag that would do nothing (such as `env`
+on a nested struct), or a mistake in a variant set.
 
 ## Coming from envoke
 

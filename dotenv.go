@@ -8,7 +8,8 @@ import (
 )
 
 // readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export" is
-// allowed, a quoted value ends at its closing quote, and an unquoted value ends at " #".
+// allowed, a quoted value ends at its closing quote (a missing one is an error), and an
+// unquoted value ends at " #".
 // shortcut: no escapes or multi-line values; add them if a real .env needs them.
 func readDotenv(path string) (map[string]string, error) {
 	f, err := os.Open(path)
@@ -19,6 +20,7 @@ func readDotenv(path string) (map[string]string, error) {
 
 	vals := map[string]string{}
 	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20) // the default 64 KiB is too small for a long key or certificate on one line
 	for n := 1; sc.Scan(); n++ {
 		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff")) // Windows editors may add a BOM
 		if line == "" || strings.HasPrefix(line, "#") {

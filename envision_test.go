@@ -267,6 +267,15 @@ E=tab	#comment
 	}
 }
 
+// A line longer than bufio's default 64 KiB, like a certificate on one line, still loads.
+func TestDotenvLongLine(t *testing.T) {
+	long := strings.Repeat("x", 100_000)
+	got, err := readDotenv(writeFile(t, "CERT="+long+"\n"))
+	if err != nil || got["CERT"] != long {
+		t.Errorf("got %d chars, %v", len(got["CERT"]), err)
+	}
+}
+
 func writeFile(t *testing.T, s string) string {
 	p := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
@@ -369,6 +378,28 @@ func TestBadVariantFieldAlwaysReported(t *testing.T) {
 	}]()
 	if err == nil || !strings.Contains(err.Error(), "Dev: variant field must be a pointer") {
 		t.Errorf("got %v", err)
+	}
+	// Unset selector: the struct mistake is still reported, not only "MODE is not set".
+	_, err = Load[struct {
+		Mode badMode `env:"UNSET_MODE"`
+	}]()
+	if err == nil || !strings.Contains(err.Error(), "Dev: variant field must be a pointer") {
+		t.Errorf("unset: got %v", err)
+	}
+}
+
+// oneof and sep do nothing on a variant selector, so they are errors.
+func TestVariantSelectorIgnoredTags(t *testing.T) {
+	type mode struct {
+		Prod *prodConfig `variant:"prod"`
+	}
+	_, err := Load[struct {
+		Mode mode `oneof:"prod" sep:";"`
+	}](Source(map[string]string{"MODE": "prod"}))
+	for _, tag := range []string{"oneof", "sep"} {
+		if err == nil || !strings.Contains(err.Error(), `field Mode: tag "`+tag+`" has no effect on a variant set`) {
+			t.Errorf("%s: got %v", tag, err)
+		}
 	}
 }
 
@@ -529,6 +560,16 @@ func TestNestedCollectionsRejected(t *testing.T) {
 }
 
 // An empty sep is a setup error, even when unset.
+// oneof on a map would compare the whole "k=v,..." text, so it is an error even when unset.
+func TestOneofOnMap(t *testing.T) {
+	_, err := Load[struct {
+		M *map[string]string `oneof:"a=1"`
+	}]()
+	if err == nil || !strings.Contains(err.Error(), "field M: oneof does not work on a map") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestEmptySep(t *testing.T) {
 	_, err := Load[struct {
 		H []string `sep:""`
