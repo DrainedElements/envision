@@ -10,7 +10,8 @@ import (
 // readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export" is
 // allowed, a quoted value ends at its closing quote (a missing one, or text after it other than a
 // comment, is an error), and an unquoted value ends at " #". A key set twice is an error, and
-// so is "${" outside single quotes, as other .env readers would expand it.
+// so are "${" outside single quotes and "\" inside double quotes, as other .env readers would
+// expand them.
 // shortcut: no escapes, expansion or multi-line values; add them if a real .env needs them.
 func readDotenv(path string) (map[string]string, error) {
 	f, err := os.Open(path)
@@ -51,6 +52,11 @@ func readDotenv(path string) (map[string]string, error) {
 			end := strings.IndexByte(t[1:], t[0])
 			if end < 0 {
 				return nil, fmt.Errorf("envision: %s:%d: missing closing quote", path, n)
+			}
+			// godotenv and Docker Compose turn \n in double quotes into a newline; a one-line PEM key
+			// loaded as text would be silently wrong. Checked first, so "ab\"cd" is named an escape.
+			if quote == '"' && strings.Contains(t[1:end+1], `\`) {
+				return nil, fmt.Errorf(`envision: %s:%d: escapes are not supported, use single quotes for a literal \`, path, n)
 			}
 			// After the closing quote only a comment may follow. Other text means an escape
 			// (not supported) or a shell-style "a"b join, and dropping it would load a wrong value.

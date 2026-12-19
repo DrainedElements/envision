@@ -266,7 +266,7 @@ E=tab	#comment
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 	// Text after the closing quote would be dropped: an escape (not supported) or a shell-style join.
-	for _, bad := range []string{`F="ab\"cd"`, `F="http://x"/path`} {
+	for _, bad := range []string{`F='ab\'cd'`, `F="http://x"/path`} {
 		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: text after closing quote") {
 			t.Errorf("%q: got %v", bad, err)
 		}
@@ -784,15 +784,16 @@ func TestCaseEmptyWord(t *testing.T) {
 // Validate runs on each item of a slice and each key and value of a map, as on a field.
 func TestValidateItems(t *testing.T) {
 	type cfg struct {
-		Ps *[]positive         `default:"1"`
-		Ks map[positive]int    `default:"1=1"`
-		Vs map[string]positive `default:"a=1"`
+		Ps *[]positive          `default:"1"`
+		Ks map[positive]int     `default:"1=1"`
+		Vs map[string]positive  `default:"a=1"`
+		Pv map[string]*positive `default:"a=1"`
 	}
 	if _, err := Load[cfg](Source(nil)); err != nil {
 		t.Fatalf("valid: %v", err)
 	}
-	_, err := Load[cfg](Source(map[string]string{"PS": "1,-5", "KS": "-1=1", "VS": "a=-1"}))
-	for _, want := range []string{"PS: item 2: must be positive", "KS: map key: must be positive", "VS: map value: must be positive"} {
+	_, err := Load[cfg](Source(map[string]string{"PS": "1,-5", "KS": "-1=1", "VS": "a=-1", "PV": "a=-1"}))
+	for _, want := range []string{"PS: item 2: must be positive", "KS: map key: must be positive", "VS: map value: must be positive", "PV: map value: must be positive"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
@@ -1013,8 +1014,14 @@ func TestDotenvExpansion(t *testing.T) {
 			t.Errorf("%q: got %v", bad, err)
 		}
 	}
-	got, err := readDotenv(writeFile(t, "A='${USER}'\nB=$USER\nC=x # ${USER}\n"))
-	want := map[string]string{"A": "${USER}", "B": "$USER", "C": "x"}
+	// \n in double quotes would become a newline in other readers.
+	for _, bad := range []string{`KEY="SECRET\nb"`, `KEY="SECRET\"cd"`} {
+		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: escapes are not supported") || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q: got %v", bad, err)
+		}
+	}
+	got, err := readDotenv(writeFile(t, "A='${USER}'\nB=$USER\nC=x # ${USER}\n"+`D='a\nb'`+"\n"+`E=C:\data`+"\n"))
+	want := map[string]string{"A": "${USER}", "B": "$USER", "C": "x", "D": `a\nb`, "E": `C:\data`}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, %v; want %q", got, err, want)
 	}

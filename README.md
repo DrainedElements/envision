@@ -88,7 +88,7 @@ Runnable examples for every feature are in [examples](examples).
 | `sep:";"` | Separator for slices and maps (default `,`). |
 | `prefix:"DB"` | On a nested struct, a variant set or a variant: prefix for every variable inside it. |
 | `noprefix:"true"` | Ignore all outer prefixes for this field. |
-| `oneof:"a,b"` | Allowed values. On a slice, each item is checked; on a map, or a slice with `parse`, it is an error. |
+| `oneof:"a,b"` | Allowed values, matched exactly (case matters). On a slice, each item is checked; on a map, or a slice with `parse`, it is an error. |
 | `parse:"name"` | Parse with a function registered by `envision.Parser`. See [Custom parsers](#custom-parsers). |
 | `variant:"prod,production"` | Names that select a variant. See [Variants](#variants). |
 | `file:"true"` | Also accept `NAME_FILE`, a path to a file holding the value. See [Secrets from files](#secrets-from-files). |
@@ -172,7 +172,7 @@ API_KEY=                    # empty: a comment right after "=" is still a commen
 ```
 
 A key that is empty or contains spaces or quotes, a key set on two lines, a quote with no closing
-quote, or text after the closing quote other than a comment (`"ab\"cd"`, `"a"b`) is an error, with
+quote, or text after the closing quote other than a comment (`'ab\'cd'`, `"a"b`) is an error, with
 the line number. Unlike a shell, a later line does not override an earlier one; to override a file
 value on one machine, set the variable in the real environment.
 
@@ -180,6 +180,10 @@ value on one machine, set the variable in the real environment.
 single quotes it is an error rather than a silently wrong value; write `'${NAME}'` to keep it as
 text. Only `${` is checked: `$NAME` and `$$` stay as written, though other tools would expand
 them, so keep such values out of a `.env` file you share with them.
+
+Escapes are not read either. Other tools turn `\n` inside double quotes into a newline, so a
+backslash inside double quotes is an error; write `'a\nb'` to keep it as text. Unquoted values
+keep backslashes as written: `DIR=C:\data`.
 Not supported: variable expansion, escape sequences, multi-line values.
 
 ### Source

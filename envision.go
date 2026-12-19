@@ -25,8 +25,8 @@
 //	sep      separator for slices and maps (default ",").
 //	prefix   on a nested struct, variant set or variant: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
-//	oneof    comma separated list of allowed values. On a slice, each item is checked. Not on
-//	         a map, a variant set or a slice with parse.
+//	oneof    comma separated list of allowed values, matched exactly (case matters). On a
+//	         slice, each item is checked. Not on a map, a variant set or a slice with parse.
 //	parse    name of a function registered with [Parser]; it parses the value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
 //	file     "true" also accepts NAME_FILE, a path to a file holding the value (see Values).
@@ -74,8 +74,9 @@
 // # Dotenv files
 //
 // [Dotenv] reads KEY=value lines, with "export", quotes and " #" comments. ${NAME} is not
-// expanded, so outside single quotes it is an error. Real environment variables always win
-// over the file, for fallback names too.
+// expanded, so outside single quotes it is an error, and so is a backslash inside double
+// quotes, as escapes are not read either. Real environment variables always win over the
+// file, for fallback names too.
 //
 // # Errors
 //
