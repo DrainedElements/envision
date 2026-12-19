@@ -190,7 +190,7 @@ API_KEY=                    # empty: a comment right after "=" is still a commen
 
 A key that is empty or contains spaces or quotes, a key set on two lines, a quote with no closing
 quote, or text after the closing quote other than a comment (`'ab\'cd'`, `"a"b`) is an error, with
-the line number. Unlike a shell, a later line does not override an earlier one; to override a file
+the line number. Every bad line is reported at once. Unlike a shell, a later line does not override an earlier one; to override a file
 value on one machine, set the variable in the real environment.
 
 `${NAME}` is not expanded. Other tools (Docker Compose, godotenv) would expand it, so outside

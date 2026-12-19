@@ -305,6 +305,16 @@ func TestDotenvRepeatedKey(t *testing.T) {
 	}
 }
 
+// Every bad line is reported at once, as every bad variable is.
+func TestDotenvAllBadLines(t *testing.T) {
+	_, err := readDotenv(writeFile(t, "BROKEN\nOK=1\nA=\"open\nB=${X}\n"))
+	for _, want := range []string{":1: missing '='", ":3: missing closing quote", ":4: ${...} is not expanded"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q in %v", want, err)
+		}
+	}
+}
+
 func writeFile(t *testing.T, s string) string {
 	p := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
