@@ -160,7 +160,12 @@ A key that is empty or contains spaces or quotes, a key set on two lines, a quot
 quote, or text after the closing quote other than a comment (`"ab\"cd"`, `"a"b`) is an error, with
 the line number. Unlike a shell, a later line does not override an earlier one; to override a file
 value on one machine, set the variable in the real environment.
-Not supported: escape sequences, multi-line values.
+
+`${NAME}` is not expanded. Other tools (Docker Compose, godotenv) would expand it, so outside
+single quotes it is an error rather than a silently wrong value; write `'${NAME}'` to keep it as
+text. Only `${` is checked: `$NAME` and `$$` stay as written, though other tools would expand
+them, so keep such values out of a `.env` file you share with them.
+Not supported: variable expansion, escape sequences, multi-line values.
 
 ### Source
 
@@ -220,7 +225,8 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
 
 ## Supported types
 
-- `string`, `bool`, all ints, uints and floats
+- `string`, `bool`, all ints, uints and floats. A `bool` accepts `true`, `TRUE`, `True`, `t`,
+  `T`, `1` and the same forms of false (`false`, `f`, `0`, …); `yes`, `no`, `on` and `off` are errors.
 - `time.Duration` (`5s`, `1h30m`). A named type like `type Timeout time.Duration` reads as a
   plain number of nanoseconds; give it an `UnmarshalText` method or a `parse` tag instead.
 - pointers: optional, `nil` when unset

@@ -46,8 +46,9 @@
 // value from the file NAME_FILE names, as Docker and Kubernetes secrets are delivered; the
 // plain name wins, and trailing newlines are dropped.
 //
-// Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and []byte holds
-// the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
+// Bools read what [strconv.ParseBool] accepts: 1, t, T, TRUE, true, True and the same forms
+// of false. Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and
+// []byte holds the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
 // [Parser] registers functions for anything else. Any field or struct with a Validate()
 // error method (see [Validator]) is checked after loading, and so is each item of a slice or
 // map.
@@ -71,8 +72,9 @@
 //
 // # Dotenv files
 //
-// [Dotenv] reads KEY=value lines, with "export", quotes and " #" comments. Real environment
-// variables always win over the file, for fallback names too.
+// [Dotenv] reads KEY=value lines, with "export", quotes and " #" comments. ${NAME} is not
+// expanded, so outside single quotes it is an error. Real environment variables always win
+// over the file, for fallback names too.
 //
 // # Errors
 //

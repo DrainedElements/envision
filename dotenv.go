@@ -9,8 +9,9 @@ import (
 
 // readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export" is
 // allowed, a quoted value ends at its closing quote (a missing one, or text after it other than a
-// comment, is an error), and an unquoted value ends at " #". A key set twice is an error.
-// shortcut: no escapes or multi-line values; add them if a real .env needs them.
+// comment, is an error), and an unquoted value ends at " #". A key set twice is an error, and
+// so is "${" outside single quotes, as other .env readers would expand it.
+// shortcut: no escapes, expansion or multi-line values; add them if a real .env needs them.
 func readDotenv(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -44,7 +45,9 @@ func readDotenv(path string) (map[string]string, error) {
 			return nil, fmt.Errorf("envision: %s:%d: key %s repeats line %d", path, n, k, first)
 		}
 		lines[k] = n
+		var quote byte
 		if t := strings.TrimSpace(v); len(t) > 0 && (t[0] == '"' || t[0] == '\'') {
+			quote = t[0]
 			end := strings.IndexByte(t[1:], t[0])
 			if end < 0 {
 				return nil, fmt.Errorf("envision: %s:%d: missing closing quote", path, n)
@@ -65,6 +68,10 @@ func readDotenv(path string) (map[string]string, error) {
 				}
 			}
 			v = strings.TrimSpace(v)
+		}
+		// Docker Compose and godotenv expand ${NAME}; loading it as text would give a wrong value.
+		if quote != '\'' && strings.Contains(v, "${") {
+			return nil, fmt.Errorf("envision: %s:%d: ${...} is not expanded, use single quotes for a literal ${", path, n)
 		}
 		vals[k] = v
 	}

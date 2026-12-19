@@ -940,6 +940,20 @@ func TestDotenvEmptyValueCommentsAndKeys(t *testing.T) {
 	}
 }
 
+// ${NAME} would be expanded by other .env readers, so it is an error unless single-quoted.
+func TestDotenvExpansion(t *testing.T) {
+	for _, bad := range []string{"URL=postgres://${USER}@h", `URL="${USER}"`} {
+		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: ${...} is not expanded") || strings.Contains(err.Error(), "USER") {
+			t.Errorf("%q: got %v", bad, err)
+		}
+	}
+	got, err := readDotenv(writeFile(t, "A='${USER}'\nB=$USER\nC=x # ${USER}\n"))
+	want := map[string]string{"A": "${USER}", "B": "$USER", "C": "x"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+}
+
 // A lowercase name gets a lowercase suffix, so it reads as one name.
 func TestFileTagLowercase(t *testing.T) {
 	type cfg struct {
