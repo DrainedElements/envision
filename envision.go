@@ -276,8 +276,8 @@ type Var struct {
 
 // Usage lists every variable a T reads, without reading any, for help text or a .env.example
 // file. It accepts the same options as [Load]; Dotenv is ignored. Variables of every variant
-// are listed, marked with the variant that needs them. Mistakes in the struct are returned as
-// errors, as Load would report them.
+// are listed, marked with the variant that needs them. Mistakes in the struct, bad defaults
+// included, are returned as errors, as Load would report them.
 func Usage[T any](opts ...Option) ([]Var, error) {
 	var t T
 	vars := []Var{}
@@ -506,13 +506,21 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		}
 	}
 
+	var key, raw string
 	if l.vars != nil {
 		l.describe(f, prefix, v.Type().String(), v.Kind() == reflect.Pointer)
-		return
-	}
-	key, raw, ok := l.lookup(f, v, prefix)
-	if !ok {
-		return
+		def, ok := f.Tag.Lookup("default")
+		if !ok {
+			return
+		}
+		// A bad default is a mistake in the struct: check it as Load would, on a throwaway value.
+		keys, _ := l.keys(f, prefix)
+		key, raw, v = keys[0]+" (default)", def, reflect.New(v.Type()).Elem()
+	} else {
+		var ok bool
+		if key, raw, ok = l.lookup(f, v, prefix); !ok {
+			return
+		}
 	}
 
 	if oneof, ok := f.Tag.Lookup("oneof"); ok {
@@ -665,8 +673,33 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		}
 		labels[i] = strings.Join(own, ",")
 	}
+	var key, raw string
+	check := true // Usage checks only a default
 	if l.vars != nil {
 		l.describe(f, outer, "one of "+strings.Join(options, ", "), false)
+		// A bad default is a mistake in the struct: check it below, with Load's words.
+		var def string
+		def, check = f.Tag.Lookup("default")
+		keys, _ := l.keys(f, outer)
+		key, raw = keys[0]+" (default)", def
+	} else {
+		var ok bool
+		if key, raw, ok = l.lookup(f, v, outer); !ok {
+			return
+		}
+	}
+	match := -1
+	if check {
+		if raw == "" { // even with a default: no variant can be named ""
+			l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
+			return
+		}
+		if match = slices.IndexFunc(options, func(o string) bool { return strings.EqualFold(o, raw) }); match < 0 {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s: value matches no variant of %s", key, strings.Join(options, ", ")))
+			return
+		}
+	}
+	if l.vars != nil {
 		// Usage lists the variables of every variant, each marked with the names that select it.
 		outerVariant := l.variant
 		for i, names := range labels {
@@ -681,19 +714,6 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 			l.loadStruct(reflect.New(vf.Type.Elem()).Elem(), join(prefix, vf.Tag.Get("prefix")))
 		}
 		l.variant = outerVariant
-		return
-	}
-	key, raw, ok := l.lookup(f, v, outer)
-	if !ok {
-		return
-	}
-	if raw == "" { // even with a default: no variant can be named ""
-		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
-		return
-	}
-	match := slices.IndexFunc(options, func(o string) bool { return strings.EqualFold(o, raw) })
-	if match < 0 {
-		l.errs = append(l.errs, fmt.Errorf("envision: %s: value matches no variant of %s", key, strings.Join(options, ", ")))
 		return
 	}
 	match = fields[match]

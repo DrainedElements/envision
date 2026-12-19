@@ -683,6 +683,45 @@ func TestValidateItemsOrderAndChanges(t *testing.T) {
 	}
 }
 
+// Usage reports a bad default as Load would when the variable is unset.
+func TestUsageBadDefaults(t *testing.T) {
+	type mode struct {
+		A *struct{} `variant:"a"`
+	}
+	type cfg struct {
+		Workers int      `default:"many"`
+		Mode    string   `oneof:"dev,prod" default:"test"`
+		P       positive `default:"-1"`
+		M       mode     `default:"nope"`
+		OK      int      `default:"1"`
+	}
+	vars, err := Usage[cfg]()
+	for _, want := range []string{
+		"WORKERS (default): strconv.ParseInt: invalid syntax",
+		"MODE (default): value is not one of dev,prod",
+		"P (default): must be positive",
+		"M (default): value matches no variant of a",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+	if _, loadErr := Load[cfg](Source(nil)); err == nil || loadErr == nil || err.Error() != loadErr.Error() {
+		t.Errorf("Usage and Load disagree:\n%v\n%v", err, loadErr)
+	}
+	if vars != nil {
+		t.Errorf("vars on error: got %v", vars)
+	}
+	// An empty selector default gets Load's words too.
+	type empty struct {
+		M mode `default:""`
+	}
+	_, err = Usage[empty]()
+	if _, loadErr := Load[empty](Source(nil)); err == nil || loadErr == nil || err.Error() != loadErr.Error() {
+		t.Errorf("empty default: Usage and Load disagree:\n%v\n%v", err, loadErr)
+	}
+}
+
 func TestEmptySep(t *testing.T) {
 	_, err := Load[struct {
 		H []string `sep:""`

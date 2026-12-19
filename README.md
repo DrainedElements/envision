@@ -431,7 +431,8 @@ Each `Var` has the names tried in order, the Go type (for a variant selector, `o
 values), the default (`HasDefault` tells an empty default from none), whether it is required,
 and for variables inside a variant, the names that select it. It takes the same options as
 `Load`; `Dotenv` is ignored. Mistakes in the struct are returned as errors, as `Load` would
-report them.
+report them. That includes a default that does not parse, fails `oneof` or `Validate`, or names
+no variant, so a `--help` run in CI catches it before a machine with the variable unset does.
 
 ## Errors
 
