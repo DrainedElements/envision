@@ -149,8 +149,17 @@ func Source(env map[string]string) Option {
 	}
 }
 
-// RenameAll writes every variable name in the given case.
-func RenameAll(c Case) Option { return func(l *loader) { l.once("RenameAll"); l.rename = c } }
+// RenameAll writes every variable name in the given case. A nil case is an error.
+func RenameAll(c Case) Option {
+	return func(l *loader) {
+		l.once("RenameAll")
+		if c == nil {
+			// RenameAll(cases[style]) with an unknown style would otherwise keep the default names, silently.
+			l.errs = append(l.errs, errors.New("envision: RenameAll case is nil"))
+		}
+		l.rename = c
+	}
+}
 
 // Case joins the words of a variable name: Prefix("APP") with the field DatabaseURL gives
 // [APP DATABASE URL]. Words keep the case they had: derived names are upper case, names from

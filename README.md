@@ -120,8 +120,8 @@ reads `APP_DB_HOST`. A trailing underscore is fine: `Prefix("APP_")` reads the s
 
 ### RenameAll
 
-Recases the whole name, prefixes and `env` tags included. Without it, names in `env` tags are
-used exactly as written.
+Recases the whole name, prefixes and `env` tags included. Without `RenameAll`, names in `env`
+tags are used exactly as written. A `nil` case is an error.
 
 | Case | Result for `APP` + `DatabaseURL` |
 |---|---|

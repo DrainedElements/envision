@@ -1386,6 +1386,7 @@ func TestOptionMistakes(t *testing.T) {
 		{[]Option{Source(env), Source(env)}, "option Source is given twice"},
 		{[]Option{RenameAll(KebabCase), RenameAll(SnakeCase)}, "option RenameAll is given twice"},
 		{[]Option{Dotenv("")}, "Dotenv path is empty"},
+		{[]Option{RenameAll(nil)}, "RenameAll case is nil"},
 	} {
 		// Only the option error: a field loaded with the wrong option would add noise such as "B_X is not set".
 		if _, err := Load[struct{ X string }](tc.opts...); err == nil || !strings.Contains(err.Error(), tc.want) ||
