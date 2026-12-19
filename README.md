@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Load environment variables into Go structs with struct tags. Every problem is reported at once,
-not just the first. Inspired by Rust's [envoke](https://github.com/sbr075/envoke-rs).
+not just the first.
 
 ```sh
 go get github.com/DrainedElements/envision
@@ -460,23 +460,6 @@ Errors from your own `Validate` methods are shown as they are, so keep values ou
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
 unregistered parser, an empty `sep`, an empty `oneof` or one on a map, a tag that would do
 nothing (such as `env` on a nested struct), or a mistake in a variant set.
-
-## Coming from envoke
-
-| envoke | envision |
-|---|---|
-| `#[derive(Fill)]`, `T::try_envoke()` | `envision.Load[T]()` |
-| `T::envoke()` | `envision.MustLoad[T]()` |
-| `#[fill(env = "A", env = "B")]` | `env:"A,B"` |
-| `#[fill(default = …)]` | `default:"…"` (a string, parsed like a real value) |
-| `Option<T>` | `*T` |
-| `nested` | not needed: struct fields are nested automatically |
-| `parse_fn`, `try_parse_fn`, `arg_type` | `parse:"name"` with `envision.Parser` |
-| `validate_fn` | a `Validate() error` method |
-| `rename_all`, `prefix`, `dotenv` on the struct | `RenameAll`, `Prefix`, `Dotenv` options |
-| enum with struct variants | [variant sets](#variants) |
-| stops at the first error | reports every error |
-| unknown enum value falls back to the default variant | unknown value is an error; the default applies only when unset |
 
 ## License
 
