@@ -221,9 +221,9 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
 - nested structs
 - anything implementing `encoding.TextUnmarshaler`: `netip.Addr`, `time.Time`, `slog.Level`, your own types
 
-Items in slices and maps are trimmed. An empty item (`a,,b`) is an error. An empty variable is an
-error for a required field, like any other; with a default or a pointer it gives an empty slice
-or map. `sep:""` is an error.
+Items in slices and maps are trimmed. An empty item (`a,,b`) or a repeated map key (`a=1,a=2`)
+is an error. An empty variable is an error for a required field, like any other; with a default
+or a pointer it gives an empty slice or map. `sep:""` is an error.
 
 Collections inside collections (`[][]string`, `map[string][]int`) are not supported: the inner
 level would be split with the same separator. Use a type with `UnmarshalText` for the items instead.

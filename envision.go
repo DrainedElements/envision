@@ -833,6 +833,10 @@ func setValue(v reflect.Value, raw, sep string) error {
 			if err := setValue(k, strings.TrimSpace(ks), sep); err != nil {
 				return fmt.Errorf("key of map entry %d: %w", i, err)
 			}
+			if m.MapIndex(k).IsValid() {
+				// The later value would silently win; no key in the message, as keys are values.
+				return fmt.Errorf("map entry %d repeats an earlier key", i)
+			}
 			val := reflect.New(v.Type().Elem()).Elem()
 			if err := setValue(val, strings.TrimSpace(vs), sep); err != nil {
 				return fmt.Errorf("value of map entry %d: %w", i, err)

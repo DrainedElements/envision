@@ -544,6 +544,20 @@ type csv []string
 func (c *csv) UnmarshalText(b []byte) error { *c = strings.Split(string(b), "|"); return nil }
 
 // Collections inside collections are rejected, even when unset.
+// A repeated map key is an error, not a silent overwrite; keys compare after parsing (01 is 1).
+func TestMapRepeatedKey(t *testing.T) {
+	_, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "free=10,pro=100,free=20"}))
+	if err == nil || !strings.Contains(err.Error(), "M: map entry 2 repeats an earlier key") || strings.Contains(err.Error(), "free") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := Load[struct{ M map[int]int }](Source(map[string]string{"M": "1=1,01=2"})); err == nil || !strings.Contains(err.Error(), "map entry 1 repeats an earlier key") {
+		t.Errorf("parsed keys: got %v", err)
+	}
+	if c, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "Free=1,free=2"})); err != nil || len(c.M) != 2 {
+		t.Errorf("case differs: got %v, %v", c.M, err)
+	}
+}
+
 func TestNestedCollectionsRejected(t *testing.T) {
 	_, err := Load[struct {
 		A [][]string
