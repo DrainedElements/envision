@@ -1,5 +1,6 @@
-// Package envision loads environment variables into a struct, using reflection and struct tags.
-// This is a summary; the README has the full guide with examples:
+// Package envision loads configuration from environment variables and .env files into Go
+// structs, using struct tags. Every problem is reported at once, and error messages never
+// include values, so secrets stay out of logs. The README has the full guide:
 // https://github.com/DrainedElements/envision
 //
 //	type Config struct {
@@ -13,22 +14,41 @@
 //
 //	cfg, err := envision.Load[Config](envision.Prefix("APP"), envision.Dotenv(".env"))
 //
-// Tags:
+// [MustLoad] does the same but panics on error. The options are [Prefix], [Dotenv],
+// [RenameAll] and [Parser].
+//
+// # Tags
 //
 //	env      variable names, comma separated; later names are fallbacks. "-" skips the field.
-//	         Without it the field name is used in SCREAMING_SNAKE_CASE (DatabaseURL -> DATABASE_URL,
-//	         acronyms stay whole: OAuthToken -> OAUTH_TOKEN, IPv6Addr -> IPV6_ADDR).
 //	default  value used when no variable is set. Parsed and validated like a real value.
-//	sep      separator for slices and maps (default ","). Maps use key=value entries.
+//	sep      separator for slices and maps (default ",").
 //	prefix   on a nested struct field: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
 //	oneof    comma separated list of allowed values. On a slice, each item is checked.
-//	parse    name of a function registered with Parser; it parses the raw value instead.
+//	parse    name of a function registered with [Parser]; it parses the value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
 //
-// Variants: a struct whose fields carry `variant` tags is a choice between those fields.
-// The field holding it reads one variable (env and default work as usual), and only the
-// matching variant is loaded; the others stay nil. Matching ignores case.
+// # Names
+//
+// A field without an env tag uses its name in SCREAMING_SNAKE_CASE: DatabaseURL reads
+// DATABASE_URL. Acronyms stay whole: OAuthToken reads OAUTH_TOKEN, IPv6Addr reads IPV6_ADDR.
+// [Prefix] puts a prefix in front of every name, and [RenameAll] writes every whole name in
+// another case: with RenameAll(KebabCase), Prefix("APP") and DatabaseURL the name is
+// app-database-url.
+//
+// # Values
+//
+// A field without a default must be set, unless it is a pointer, which stays nil when unset.
+// Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and []byte holds
+// the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
+// [Parser] registers functions for anything else. Any field or struct with a Validate()
+// error method (see [Validator]) is checked after loading.
+//
+// # Variants
+//
+// A struct whose fields carry variant tags is a choice between those fields. The field
+// holding it reads one variable (env and default work as usual), and only the matching
+// variant is loaded; the others stay nil. Matching ignores case.
 //
 //	type Mode struct {
 //		Prod *ProdConfig `variant:"production,prod"`
@@ -38,19 +58,17 @@
 //		Mode Mode `env:"MODE" default:"dev"` // MODE=prod loads Prod, Dev stays nil
 //	}
 //
-// RenameAll changes the case of every whole variable name, prefixes and env tags included:
-// with RenameAll(KebabCase), Prefix("APP") and field DatabaseURL read app-database-url.
+// # Dotenv files
 //
-// A field without a default must be set, unless it is a pointer. Types implementing
-// encoding.TextUnmarshaler parse themselves, and []byte holds the text as is. Any field or
-// struct with a Validate() error method is validated after loading.
+// [Dotenv] reads KEY=value lines, with "export", quotes and " #" comments. Real environment
+// variables always win over the file, for fallback names too.
 //
-// With Dotenv, real environment variables always win over the file, for fallback names too.
+// # Errors
 //
-// Errors: Load reports every problem at once, joined with errors.Join. Messages name the
+// [Load] reports every problem at once, joined with [errors.Join]. Messages name the
 // variable but never include its value, since it may be a secret. Errors from UnmarshalText
-// methods and Parser functions are shown only as "invalid <type>"; the original stays in the
-// chain, so errors.As still finds it:
+// methods and [Parser] functions are shown only as "invalid <type>"; the original stays in
+// the chain, so [errors.As] still finds it:
 //
 //	var parseErr *time.ParseError
 //	if errors.As(err, &parseErr) { ... }
@@ -106,24 +124,27 @@ func title(w string) string {
 	return string(r)
 }
 
+// Cases for [RenameAll]. Each comment shows Prefix("APP") with the field DatabaseURL.
 var (
-	SnakeCase               = joinCase("_", strings.ToLower) // app_database_url
-	ScreamingSnakeCase      = joinCase("_", strings.ToUpper) // APP_DATABASE_URL
-	KebabCase               = joinCase("-", strings.ToLower) // app-database-url
-	ScreamingKebabCase      = joinCase("-", strings.ToUpper) // APP-DATABASE-URL
-	LowerCase               = joinCase("", strings.ToLower)  // appdatabaseurl
-	UpperCase               = joinCase("", strings.ToUpper)  // APPDATABASEURL
-	PascalCase              = joinCase("", title)            // AppDatabaseUrl
-	CamelCase          Case = func(words []string) string {  // appDatabaseUrl
-		s := PascalCase(words)
-		if s == "" {
-			return s
-		}
-		r := []rune(s)
-		r[0] = unicode.ToLower(r[0])
-		return string(r)
-	}
+	SnakeCase          Case = joinCase("_", strings.ToLower) // app_database_url
+	ScreamingSnakeCase Case = joinCase("_", strings.ToUpper) // APP_DATABASE_URL
+	KebabCase          Case = joinCase("-", strings.ToLower) // app-database-url
+	ScreamingKebabCase Case = joinCase("-", strings.ToUpper) // APP-DATABASE-URL
+	LowerCase          Case = joinCase("", strings.ToLower)  // appdatabaseurl
+	UpperCase          Case = joinCase("", strings.ToUpper)  // APPDATABASEURL
+	PascalCase         Case = joinCase("", title)            // AppDatabaseUrl
+	CamelCase          Case = camel                          // appDatabaseUrl
 )
+
+func camel(words []string) string {
+	s := PascalCase(words)
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	r[0] = unicode.ToLower(r[0])
+	return string(r)
+}
 
 // Parser registers fn under name, for fields tagged parse:"name". The field's type must be
 // T or *T. Use it for types you do not own or formats the defaults do not read:
@@ -176,7 +197,12 @@ type loader struct {
 	errs    []error
 }
 
-// Load fills a T from the environment. T must be a struct.
+// Load fills a T from the environment and returns it. T must be a struct; its fields are
+// read as the package doc describes (tags, names, values, variants).
+//
+// A field without a default must be set, unless it is a pointer. Load returns every problem
+// at once, joined with errors.Join, and the zero T if there is any; messages never include
+// values. With [Dotenv], real environment variables win over the file.
 func Load[T any](opts ...Option) (T, error) {
 	var t, zero T
 	l := &loader{}
