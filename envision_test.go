@@ -651,6 +651,41 @@ func TestMapRepeatedKey(t *testing.T) {
 	}
 }
 
+// A bad value inside a pointer or a map is reported with where it is, never what it is.
+func TestBadValueErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		load func() error
+		want string
+	}{
+		{"pointer", func() error {
+			_, err := Load[struct{ N *int }](Source(map[string]string{"N": "x"}))
+			return err
+		}, "envision: N: strconv.ParseInt: invalid syntax"},
+		{"empty map item", func() error {
+			_, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "a=1,,b=2"}))
+			return err
+		}, "envision: M: empty item at position 1"},
+		{"bad map key", func() error {
+			_, err := Load[struct{ M map[int]string }](Source(map[string]string{"M": "x=1"}))
+			return err
+		}, "envision: M: key of map entry 0: strconv.ParseInt: invalid syntax"},
+	} {
+		if err := tc.load(); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestMustLoadPanics(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(r.(error).Error(), "HOST is not set") {
+			t.Errorf("got panic %v", r)
+		}
+	}()
+	MustLoad[struct{ Host string }](Source(map[string]string{}))
+}
+
 func TestNestedCollectionsRejected(t *testing.T) {
 	_, err := Load[struct {
 		A [][]string

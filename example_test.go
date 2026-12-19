@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -187,4 +188,45 @@ func ExampleUsage() {
 	// APP_PORT                           int      default 8080
 	// APP_PASSWORD or APP_PASSWORD_FILE  string   required
 	// APP_TOKEN                          *string  optional
+}
+
+// MustLoad is Load for programs that cannot start without their config: it panics on error.
+func ExampleMustLoad() {
+	type Config struct {
+		Host string
+	}
+
+	cfg := envision.MustLoad[Config](envision.Source(map[string]string{"HOST": "example.com"}))
+	fmt.Println(cfg.Host)
+	// Output: example.com
+}
+
+// The .env file fills in what the real environment lacks; the real environment wins.
+func ExampleDotenv() {
+	// Stand-ins for a .env file and the real environment.
+	dir, err := os.MkdirTemp("", "envision-example")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("HOST=localhost\nPORT=5432\n"), 0o600); err != nil {
+		fmt.Println(err)
+		return
+	}
+	os.Setenv("PORT", "6543")
+
+	type Config struct {
+		Host string
+		Port int
+	}
+
+	cfg, err := envision.Load[Config](envision.Dotenv(path))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(cfg.Host, cfg.Port)
+	// Output: localhost 6543
 }
