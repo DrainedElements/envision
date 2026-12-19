@@ -33,6 +33,13 @@ func main() {
 }
 ```
 
+`Hosts` has no default, so it is required. Run it with the variable set:
+
+```sh
+HOSTS="a.com;b.com" go run .        # prints 8080
+go run .                            # envision: HOSTS is not set
+```
+
 `envision.MustLoad[Config]()` does the same but panics on error.
 
 Rules:
