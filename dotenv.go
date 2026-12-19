@@ -36,10 +36,11 @@ func readDotenv(path string) (map[string]string, error) {
 			return nil, fmt.Errorf("envision: %s:%d: invalid key", path, n)
 		}
 		if t := strings.TrimSpace(v); len(t) > 0 && (t[0] == '"' || t[0] == '\'') {
-			v = t
-			if end := strings.IndexByte(t[1:], t[0]); end >= 0 {
-				v = t[1 : end+1] // anything after the closing quote is a comment
+			end := strings.IndexByte(t[1:], t[0])
+			if end < 0 {
+				return nil, fmt.Errorf("envision: %s:%d: missing closing quote", path, n)
 			}
+			v = t[1 : end+1] // anything after the closing quote is a comment
 		} else {
 			// A # with a space or tab before it starts a comment, also right after "=":
 			// "HOST=localhost # main db" and "API_KEY= # fill in" (empty). Search before trimming.

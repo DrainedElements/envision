@@ -251,14 +251,19 @@ B="quoted # kept" # comment
 C='single'	# comment
 D=no#comment
 E=tab	#comment
-F="unclosed
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"A": "localhost", "B": "quoted # kept", "C": "single", "D": "no#comment", "E": "tab", "F": `"unclosed`}
+	want := map[string]string{"A": "localhost", "B": "quoted # kept", "C": "single", "D": "no#comment", "E": "tab"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	// A missing closing quote is a typo; keeping the quote in the value would hide it.
+	for _, bad := range []string{`F="unclosed`, `F='unclosed`} {
+		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: missing closing quote") || strings.Contains(err.Error(), "unclosed") {
+			t.Errorf("%q: got %v", bad, err)
+		}
 	}
 }
 
@@ -556,6 +561,16 @@ func TestSmallRules(t *testing.T) {
 		Mode checkedMode `env:"MODE"`
 	}](); err == nil || !strings.Contains(err.Error(), "MODE: mode check failed") {
 		t.Errorf("variant set Validate: got %v", err)
+	}
+}
+
+// Spaces around oneof values are ignored, as in env and variant tags.
+func TestOneofSpaces(t *testing.T) {
+	type cfg struct {
+		Mode string `oneof:"dev, prod"`
+	}
+	if _, err := Load[cfg](Source(map[string]string{"MODE": "prod"})); err != nil {
+		t.Errorf("got %v", err)
 	}
 }
 

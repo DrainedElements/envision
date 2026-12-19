@@ -494,6 +494,9 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 
 	if oneof, ok := f.Tag.Lookup("oneof"); ok {
 		allowed := strings.Split(oneof, ",")
+		for i := range allowed {
+			allowed[i] = strings.TrimSpace(allowed[i]) // "dev, prod" means dev or prod, as env and variant names do
+		}
 		if isList(v.Type()) {
 			items, _ := splitList(raw, sep) // a bad list is reported by setValue below
 			for i, item := range items {

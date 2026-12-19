@@ -150,7 +150,8 @@ TOKEN=abc#123               # "#" without a space before it is part of the value
 API_KEY=                    # empty: a comment right after "=" is still a comment
 ```
 
-A key that is empty or contains spaces is an error, with the line number.
+A key that is empty or contains spaces, or a quote with no closing quote, is an error, with the
+line number.
 Not supported: escape sequences, multi-line values.
 
 ### Source
