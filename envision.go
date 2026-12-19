@@ -109,6 +109,7 @@ type Validator interface {
 }
 
 // Option configures [Load] and [Usage]. Each option may be given once; [Parser] once per name.
+// A nil Option is skipped.
 type Option func(*loader)
 
 // once reports an option given a second time, as the later one would silently replace the first.
@@ -302,7 +303,9 @@ func Load[T any](opts ...Option) (T, error) {
 func newLoader(opts []Option) *loader {
 	l := &loader{getenv: os.LookupEnv}
 	for _, o := range opts {
-		o(l)
+		if o != nil { // an option added only sometimes: var o Option; if local { o = Dotenv(".env") }
+			o(l)
+		}
 	}
 	return l
 }

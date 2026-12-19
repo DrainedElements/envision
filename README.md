@@ -110,7 +110,8 @@ cfg, err := envision.Load[Config](
 ```
 
 Each option may be given once; a second `Prefix`, `Dotenv`, `Source` or `RenameAll` is an error
-instead of silently replacing the first. `Parser` may be given once per name.
+instead of silently replacing the first. `Parser` may be given once per name. A `nil` option is
+skipped, so an option added only sometimes can stay `nil`.
 
 ### Prefix
 

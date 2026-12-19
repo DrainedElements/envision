@@ -1356,6 +1356,15 @@ func TestParserRegisteredTwice(t *testing.T) {
 	}
 }
 
+// A nil option, as left by one added only sometimes, is skipped instead of panicking.
+func TestNilOption(t *testing.T) {
+	var extra Option
+	cfg, err := Load[struct{ X string }](Source(map[string]string{"X": "x"}), extra)
+	if err != nil || cfg.X != "x" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
 // A repeated option would silently replace the first, and an empty Dotenv path would load no file.
 func TestOptionMistakes(t *testing.T) {
 	env := map[string]string{"X": "x"}
