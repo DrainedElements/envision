@@ -73,7 +73,9 @@ Rules:
   as "Is"/"As" (`URIsAllowed` → `UR_IS_ALLOWED`; at the end, `RedirectURIs` → `REDIRECT_URIS` is fine).
   Use an `env` tag when a derived name is not what you want.
 - A field without a `default` is required, unless it is a pointer. Required also means not empty:
-  `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty.
+  `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. An empty
+  value must still parse: that works for strings, `[]byte`, slices and maps, but not for numbers,
+  durations or most `UnmarshalText` types, so `PORT=` on a `*int` is an error, not `nil`.
 - Unexported fields and fields tagged `env:"-"` are skipped.
 
 Runnable examples for every feature are in [examples](examples).
@@ -134,7 +136,7 @@ Real environment variables win; the file only fills gaps. A missing file is an e
 | in the real environment and the file | the real environment's |
 | only in the file | the file's |
 | in neither | the `default` tag; without one, a required field fails |
-| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value of a field that allows empty (`default:""` or a pointer) |
+| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value of a field that allows empty (`default:""` or a pointer) and whose type parses empty text, such as a string |
 
 With fallback names (`env:"PORT,HTTP_PORT"`), every name is tried in the real environment before
 any name in the file: `HTTP_PORT` set on the machine beats `PORT` in the file.
@@ -413,7 +415,8 @@ func (s Storage) Validate() error {
   value set to empty is an error (`STORAGE is empty`).
 - The selector takes `env`, `default`, `file` and `prefix`; `oneof` or `sep` on it is an error,
   since the variant names already are the allowed values.
-- Variants can hold variant sets of their own.
+- Variants can hold variant sets of their own, but not the set they belong to, directly or
+  further down: `Usage` could never finish listing it, so it is an error.
 
 Runnable: [examples/variants](examples/variants).
 

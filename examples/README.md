@@ -1,6 +1,7 @@
 # Examples
 
-Each folder is a small program that runs as is. Run them from the repository root:
+Each folder is a small program that runs as is. Run them from the repository root, except
+[dotenv](dotenv) and [secrets-file](secrets-file), which read files from their own folder:
 
 ```sh
 go run ./examples/basic
