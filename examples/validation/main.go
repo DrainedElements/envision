@@ -19,7 +19,7 @@ type Port int
 
 func (p Port) Validate() error {
 	if p < 1 || p > 65535 {
-		return fmt.Errorf("%d is not a valid port", p)
+		return errors.New("must be between 1 and 65535") // no value: Validate errors are printed as is
 	}
 	return nil
 }

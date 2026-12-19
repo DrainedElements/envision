@@ -1,8 +1,9 @@
-// Nested: a global prefix, nested structs with their own prefix, and noprefix.
-// Variables read: APP_HTTP_ADDR, APP_DB_HOST, APP_DB_PORT, APP_DB_NAME, APP_CACHE_URL, LOG_LEVEL.
+// Nested: a global prefix, nested structs with their own prefix, an embedded struct, and noprefix.
+// Variables read: APP_NAME, APP_VERSION, APP_HTTP_ADDR, APP_DB_HOST, APP_DB_PORT, APP_DB_NAME,
+// APP_CACHE_URL, LOG_LEVEL.
 //
 //	go run ./examples/nested
-//	APP_DB_HOST=db.internal LOG_LEVEL=debug go run ./examples/nested
+//	APP_NAME=billing APP_DB_HOST=db.internal LOG_LEVEL=debug go run ./examples/nested
 package main
 
 import (
@@ -10,6 +11,13 @@ import (
 
 	"github.com/DrainedElements/envision"
 )
+
+// service holds fields shared by every app. It is embedded, so its fields get no extra
+// prefix, and it loads even though its type is unexported.
+type service struct {
+	Name    string `default:"demo"`
+	Version string `default:"dev"`
+}
 
 type HTTP struct {
 	Addr string `default:":8080"`
@@ -26,6 +34,7 @@ type Cache struct {
 }
 
 type Config struct {
+	service
 	HTTP     HTTP     `prefix:"HTTP"`
 	DB       Database `prefix:"DB"`
 	Cache    Cache    `prefix:"CACHE"`
@@ -34,6 +43,7 @@ type Config struct {
 
 func main() {
 	cfg := envision.MustLoad[Config](envision.Prefix("APP"))
+	fmt.Printf("app:   %s %s\n", cfg.Name, cfg.Version)
 	fmt.Printf("http:  %s\n", cfg.HTTP.Addr)
 	fmt.Printf("db:    %s:%d/%s\n", cfg.DB.Host, cfg.DB.Port, cfg.DB.Name)
 	fmt.Printf("cache: %s\n", cfg.Cache.URL)

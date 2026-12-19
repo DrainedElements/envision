@@ -2,6 +2,7 @@ package envision
 
 import (
 	"errors"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"os"
@@ -204,8 +205,10 @@ func TestParser(t *testing.T) {
 	}
 
 	t.Setenv("WAIT", "x")
-	if _, err := Load[cfg](seconds); err == nil || !strings.Contains(err.Error(), "WAIT: strconv.Atoi") {
-		t.Errorf("parse error: got %v", err)
+	_, err = Load[cfg](seconds)
+	var numErr *strconv.NumError
+	if err == nil || !strings.Contains(err.Error(), "WAIT: invalid time.Duration") || !errors.As(err, &numErr) {
+		t.Errorf("parse error: got %v", err) // message hides the cause, errors.As still reaches it
 	}
 	if _, err := Load[cfg](); err == nil || !strings.Contains(err.Error(), `no parser "seconds"`) {
 		t.Errorf("missing parser: got %v", err)
@@ -235,7 +238,10 @@ func TestPointerToStructIsAnError(t *testing.T) {
 		URL  *url.URL `parse:"url"`
 	}](Parser("url", func(s string) (url.URL, error) {
 		u, err := url.Parse(s)
-		return *u, err
+		if err != nil {
+			return url.URL{}, err // u is nil on error
+		}
+		return *u, nil
 	}))
 	if err != nil || cfg.When == nil || cfg.URL == nil || cfg.URL.Host != "x" {
 		t.Errorf("got %+v, %v", cfg, err)
@@ -279,4 +285,190 @@ func writeFile(t *testing.T, s string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// Audit fix 1: a parse tag wins over nested-struct loading for struct values.
+func TestParserOnStructValue(t *testing.T) {
+	t.Setenv("U", "https://x")
+	cfg, err := Load[struct {
+		U url.URL `parse:"url"`
+	}](Parser("url", func(s string) (url.URL, error) {
+		u, err := url.Parse(s)
+		if err != nil {
+			return url.URL{}, err // u is nil on error
+		}
+		return *u, nil
+	}))
+	if err != nil || cfg.U.Host != "x" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
+// Audit fix 2: values never appear in errors.
+func TestErrorsDoNotLeakValues(t *testing.T) {
+	const secret = "sk-live-SECRET"
+	for _, tc := range []struct {
+		name string
+		load func() error
+	}{
+		{"int", func() error { _, err := Load[struct{ V int }](); return err }},
+		{"bool", func() error { _, err := Load[struct{ V bool }](); return err }},
+		{"float", func() error { _, err := Load[struct{ V float64 }](); return err }},
+		{"duration", func() error { _, err := Load[struct{ V time.Duration }](); return err }},
+		{"map entry", func() error { _, err := Load[struct{ V map[string]string }](); return err }},
+		{"map value", func() error { _, err := Load[struct{ V map[string]int }](); return err }},
+		{"oneof", func() error {
+			_, err := Load[struct {
+				V string `oneof:"a,b"`
+			}]()
+			return err
+		}},
+		{"variant", func() error { _, err := Load[struct{ V mode }](); return err }},
+		{"netip.Addr", func() error { _, err := Load[struct{ V netip.Addr }](); return err }},
+		{"time.Time", func() error { _, err := Load[struct{ V time.Time }](); return err }},
+		{"slog.Level", func() error { _, err := Load[struct{ V slog.Level }](); return err }},
+		{"slice of TextUnmarshaler", func() error { _, err := Load[struct{ V []netip.Addr }](); return err }},
+		{"custom parser", func() error {
+			_, err := Load[struct {
+				V int `parse:"atoi"`
+			}](Parser("atoi", strconv.Atoi))
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("V", secret)
+			if tc.name == "map value" {
+				t.Setenv("V", "k="+secret)
+			}
+			err := tc.load()
+			if err == nil || strings.Contains(err.Error(), secret) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}
+
+type embeddedBase struct {
+	Region string
+}
+
+// Audit fix 3: unexported embedded structs are loaded.
+func TestUnexportedEmbedded(t *testing.T) {
+	t.Setenv("REGION", "eu")
+	cfg, err := Load[struct{ embeddedBase }]()
+	if err != nil || cfg.Region != "eu" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
+// Audit fix 4: a BOM at the start of a .env file is ignored.
+func TestDotenvBOM(t *testing.T) {
+	got, err := readDotenv(writeFile(t, "\ufeffHOST=h\n"))
+	if err != nil || got["HOST"] != "h" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// Audit fix 5: a bad variant field fails even when another variant is chosen.
+func TestBadVariantFieldAlwaysReported(t *testing.T) {
+	type badMode struct {
+		Prod *prodConfig `variant:"prod"`
+		Dev  devConfig   `variant:"dev"`
+	}
+	t.Setenv("MODE", "prod")
+	_, err := Load[struct {
+		Mode badMode `env:"MODE"`
+	}]()
+	if err == nil || !strings.Contains(err.Error(), "Dev: variant field must be a pointer") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Audit fix 6: tags that do nothing on a nested struct are errors.
+func TestNestedStructIgnoredTags(t *testing.T) {
+	_, err := Load[struct {
+		DB dbConfig `env:"DATABASE"`
+	}]()
+	if err == nil || !strings.Contains(err.Error(), `field DB: tag "env" has no effect on a nested struct`) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Audit fix 7: unsupported types fail even when unset.
+func TestUnsupportedTypeWhenUnset(t *testing.T) {
+	_, err := Load[struct {
+		C  *chan int
+		F  func()
+		OK *[]map[string]time.Duration
+	}]()
+	if err == nil || !strings.Contains(err.Error(), "field C: unsupported type *chan int") ||
+		!strings.Contains(err.Error(), "field F: unsupported type func()") || strings.Contains(err.Error(), "OK") {
+		t.Errorf("got %v", err)
+	}
+}
+
+type shadowedBase struct{ Zone string }
+
+func (shadowedBase) Validate() error { return errors.New("zone invalid") }
+
+type shadowingParent struct{ shadowedBase }
+
+func (shadowingParent) Validate() error { return nil }
+
+type normalizedBase struct{ Tier string }
+
+func (b *normalizedBase) Validate() error {
+	b.Tier = strings.ToLower(b.Tier) // pointer receiver: the change must reach the loaded value
+	return nil
+}
+
+// An unexported embedded struct is validated on its own, even when the parent's Validate shadows it.
+func TestUnexportedEmbeddedValidate(t *testing.T) {
+	t.Setenv("ZONE", "z")
+	if _, err := Load[shadowingParent](); err == nil || !strings.Contains(err.Error(), "zone invalid") {
+		t.Errorf("shadowed: got %v", err)
+	}
+
+	t.Setenv("TIER", "GOLD")
+	cfg, err := Load[struct{ normalizedBase }]()
+	if err != nil || cfg.Tier != "gold" {
+		t.Errorf("pointer receiver: got %+v, %v", cfg, err)
+	}
+}
+
+type parsedBase struct{ X string }
+
+type variantProd struct{ URL string }
+
+type embeddedVariants struct {
+	Prod *variantProd `variant:"prod"`
+}
+
+// Unexported embedded structs: a parse tag is an error, not a panic, and variant sets still load.
+func TestUnexportedEmbeddedEdgeCases(t *testing.T) {
+	t.Setenv("PARSED_BASE", "x")
+	_, err := Load[struct {
+		parsedBase `parse:"p"`
+	}](Parser("p", func(s string) (parsedBase, error) { return parsedBase{s}, nil }))
+	if err == nil || !strings.Contains(err.Error(), "field parsedBase: parse cannot set an unexported embedded struct") {
+		t.Errorf("parse: got %v", err)
+	}
+
+	t.Setenv("EMBEDDED_VARIANTS", "prod")
+	t.Setenv("URL", "u")
+	cfg, err := Load[struct{ embeddedVariants }]()
+	if err != nil || cfg.Prod == nil || cfg.Prod.URL != "u" {
+		t.Errorf("variant: got %+v, %v", cfg, err)
+	}
+}
+
+// Built-in number errors hide the input but keep *strconv.NumError and its cause in the chain.
+func TestNumErrorStaysInChain(t *testing.T) {
+	t.Setenv("N", "99999")
+	_, err := Load[struct{ N int8 }]()
+	var ne *strconv.NumError
+	if err == nil || !errors.As(err, &ne) || !errors.Is(err, strconv.ErrRange) ||
+		!strings.Contains(err.Error(), "N: strconv.ParseInt: value out of range") || strings.Contains(err.Error(), "99999") {
+		t.Errorf("got %v", err)
+	}
 }

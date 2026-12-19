@@ -1,7 +1,9 @@
 // Error report: every problem is reported at once, not just the first.
 // Running it as is fails on purpose; set the variables to fix each line.
+// Errors name the variable but never print its value, since it may be a secret.
 //
 //	go run ./examples/error-report
+//	PORT=hunter2 go run ./examples/error-report   // "PORT: strconv.ParseInt: invalid syntax", no value
 //	PORT=8080 DATABASE_URL=postgres://x WORKERS=4 MODE=prod go run ./examples/error-report
 package main
 

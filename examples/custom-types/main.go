@@ -3,6 +3,7 @@
 //
 //	go run ./examples/custom-types
 //	LOG_LEVEL=debug BIND_ADDR=0.0.0.0 COLOR=green go run ./examples/custom-types
+//	BIND_ADDR=nope go run ./examples/custom-types   // "BIND_ADDR: invalid netip.Addr"
 package main
 
 import (
@@ -24,7 +25,9 @@ func (c *Color) UnmarshalText(b []byte) error {
 		*c = s
 		return nil
 	}
-	return fmt.Errorf("unknown color %q", b)
+	// envision prints only "invalid main.Color", since parse errors may quote secrets;
+	// this message stays reachable with errors.Unwrap.
+	return fmt.Errorf("unknown color, want red, green or blue")
 }
 
 type Config struct {

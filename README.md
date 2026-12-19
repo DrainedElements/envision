@@ -115,9 +115,13 @@ type Config struct {
 }
 ```
 
-Embedded structs are loaded the same way, with no extra prefix unless tagged.
+Embedded structs are loaded the same way, with no extra prefix unless tagged, even when their
+type is unexported.
+
 Nested structs must be values: a `*DB` field is an error, because a pointer cannot say which
 variables belong to it. Pointers to types with `UnmarshalText` or a `parse` tag are fine.
+A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `oneof` or `sep`
+on it is an error instead of being silently ignored.
 
 ## Supported types
 
@@ -140,7 +144,10 @@ point fields at it with `parse`. The field must be `T` or `*T`.
 ```go
 seconds := envision.Parser("seconds", func(s string) (time.Duration, error) {
     n, err := strconv.Atoi(s)
-    return time.Duration(n) * time.Second, err
+    if err != nil {
+        return 0, errors.New("want whole seconds") // no input: callers may unwrap and log it
+    }
+    return time.Duration(n) * time.Second, nil
 })
 
 type Config struct {
@@ -152,6 +159,7 @@ cfg, err := envision.Load[Config](seconds)
 ```
 
 An unregistered parser name or a type mismatch is an error, even when the variable is unset.
+A parser's error is shown as `invalid <type>` (see [Errors](#errors)).
 A parser handles the whole value; to parse each item of a slice or map, give the item type an
 `UnmarshalText` method instead.
 
@@ -215,11 +223,31 @@ type Config struct {
 `Load` returns every problem at once, joined with `errors.Join`:
 
 ```
-envision: PORT: strconv.ParseInt: parsing "abc": invalid syntax
+envision: PORT: strconv.ParseInt: invalid syntax
 envision: DB_HOST is not set
-envision: MODE: "staging" is not one of dev,prod
+envision: MODE: value is not one of dev,prod
 envision: PORT or HTTP_PORT is not set
 ```
+
+Errors name the variable and the problem, never the value, since variables often hold secrets.
+Many parsers quote their input, the standard library's included (`netip`, `time`, `slog`), so an
+error from an `UnmarshalText` method or a `Parser` function is shown only as `invalid <type>`:
+
+```
+envision: BIND_ADDR: invalid netip.Addr
+```
+
+The original error is still there for code that asks for it:
+
+```go
+var parseErr *time.ParseError
+if errors.As(err, &parseErr) { … }
+```
+
+Errors from your own `Validate` methods are shown as they are, so keep values out of those.
+
+Setup mistakes are errors even when the variable is unset: an unsupported field type, an
+unregistered parser, or a variant field that is not a pointer to a struct.
 
 ## Coming from envoke
 

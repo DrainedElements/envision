@@ -20,7 +20,7 @@ func readDotenv(path string) (map[string]string, error) {
 	vals := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff")) // Windows editors may add a BOM
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

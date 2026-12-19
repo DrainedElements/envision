@@ -54,6 +54,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unsafe"
 )
 
 // Validator is implemented by fields or structs that check themselves after loading.
@@ -116,7 +117,10 @@ var (
 //
 //	envision.Parser("seconds", func(s string) (time.Duration, error) {
 //		n, err := strconv.Atoi(s)
-//		return time.Duration(n) * time.Second, err
+//		if err != nil {
+//			return 0, errors.New("want whole seconds") // no input: callers may unwrap and log it
+//		}
+//		return time.Duration(n) * time.Second, nil
 //	})
 func Parser[T any](name string, fn func(string) (T, error)) Option {
 	return func(l *loader) {
@@ -139,7 +143,7 @@ type parser struct {
 func (p parser) set(v reflect.Value, raw string) error {
 	x, err := p.fn(raw)
 	if err != nil {
-		return err
+		return quiet{"invalid " + p.typ.String(), err}
 	}
 	if v.Type() != p.typ {
 		ptr := reflect.New(p.typ)
@@ -211,7 +215,9 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 	t := v.Type()
 	for i := range t.NumField() {
 		f := t.Field(i)
-		if !f.IsExported() || f.Tag.Get("env") == "-" {
+		// Embedded structs load even when their type is unexported, as with encoding/json.
+		embedded := f.Anonymous && f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler)
+		if (!f.IsExported() && !embedded) || f.Tag.Get("env") == "-" {
 			continue
 		}
 		pre := prefix
@@ -219,16 +225,34 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 			pre = ""
 		}
 		fv := v.Field(i)
+		if _, custom := f.Tag.Lookup("parse"); custom {
+			if !f.IsExported() {
+				// Only its fields can be set, never the struct as a whole: v.Set would panic.
+				l.errs = append(l.errs, fmt.Errorf("envision: field %s: parse cannot set an unexported embedded struct, export its type or drop the tag", f.Name))
+				continue
+			}
+			l.loadField(f, fv, pre) // a custom parser handles any type, structs included
+			continue
+		}
 		if f.Type.Kind() == reflect.Struct && isVariantSet(f.Type) {
 			l.loadVariant(f, fv, pre)
 			continue
 		}
 		if f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler) {
-			l.loadStruct(fv, join(pre, f.Tag.Get("prefix")))
+			ignored := false
+			for _, tag := range []string{"env", "default", "oneof", "sep"} {
+				if _, ok := f.Tag.Lookup(tag); ok {
+					ignored = true
+					l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on a nested struct, use prefix", f.Name, tag))
+				}
+			}
+			if !ignored {
+				l.loadStruct(fv, join(pre, f.Tag.Get("prefix")))
+			}
 			continue
 		}
 		// A *Struct would otherwise be looked up as one variable and silently stay nil.
-		if _, custom := f.Tag.Lookup("parse"); !custom && f.Type.Kind() == reflect.Pointer &&
+		if f.Type.Kind() == reflect.Pointer &&
 			f.Type.Elem().Kind() == reflect.Struct && !f.Type.Implements(textUnmarshaler) {
 			l.errs = append(l.errs, fmt.Errorf("envision: field %s: nested struct must be a value, not a pointer (%s)", f.Name, f.Type))
 			continue
@@ -288,6 +312,9 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 			return
 		}
 		p = &pp
+	} else if !supported(v.Type()) {
+		l.errs = append(l.errs, fmt.Errorf("envision: field %s: unsupported type %s", f.Name, v.Type()))
+		return
 	}
 
 	key, raw, keys, ok := l.lookupField(f, prefix)
@@ -299,7 +326,7 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 	}
 
 	if oneof, ok := f.Tag.Lookup("oneof"); ok && !slices.Contains(strings.Split(oneof, ","), raw) {
-		l.errs = append(l.errs, fmt.Errorf("envision: %s: %q is not one of %s", key, raw, oneof))
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: value is not one of %s", key, oneof))
 		return
 	}
 	sep := ","
@@ -340,6 +367,8 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 	prefix = join(prefix, f.Tag.Get("prefix"))
 	t := v.Type()
 	var options []string
+	match := -1
+	// Check every variant field before loading, so a bad one fails whichever value is chosen.
 	for i := range t.NumField() {
 		vf := t.Field(i)
 		names, isVariant := vf.Tag.Lookup("variant")
@@ -356,22 +385,25 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		for _, n := range strings.Split(names, ",") {
 			n = strings.TrimSpace(n)
 			options = append(options, n)
-			if !strings.EqualFold(n, raw) {
-				continue
+			if match < 0 && strings.EqualFold(n, raw) {
+				match = i
 			}
-			before := len(l.errs)
-			p := reflect.New(vf.Type.Elem())
-			l.loadStruct(p.Elem(), join(prefix, vf.Tag.Get("prefix")))
-			v.Field(i).Set(p)
-			if len(l.errs) == before {
-				if err := validate(v); err != nil {
-					l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
-				}
-			}
-			return
 		}
 	}
-	l.errs = append(l.errs, fmt.Errorf("envision: %s: %q matches no variant of %s", key, raw, strings.Join(options, ", ")))
+	if match < 0 {
+		l.errs = append(l.errs, fmt.Errorf("envision: %s: value matches no variant of %s", key, strings.Join(options, ", ")))
+		return
+	}
+	vf := t.Field(match)
+	before := len(l.errs)
+	p := reflect.New(vf.Type.Elem())
+	l.loadStruct(p.Elem(), join(prefix, vf.Tag.Get("prefix")))
+	v.Field(match).Set(p)
+	if len(l.errs) == before {
+		if err := validate(v); err != nil {
+			l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
+		}
+	}
 }
 
 func validate(v reflect.Value) error {
@@ -381,7 +413,14 @@ func validate(v reflect.Value) error {
 		}
 		v = v.Elem()
 	}
-	if x, ok := v.Addr().Interface().(Validator); ok {
+	ptr := v.Addr()
+	if !v.CanInterface() {
+		// An unexported embedded struct: reflect refuses Interface() on it, and its promoted
+		// Validate is lost if the parent has its own. Its memory is addressable and of this exact
+		// type, so a fresh pointer to it is safe and still lets pointer-receiver Validate mutate it.
+		ptr = reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr()))
+	}
+	if x, ok := ptr.Interface().(Validator); ok {
 		return x.Validate()
 	}
 	return nil
@@ -399,12 +438,18 @@ func setValue(v reflect.Value, raw, sep string) error {
 		return nil
 	}
 	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
-		return u.UnmarshalText([]byte(raw))
+		if err := u.UnmarshalText([]byte(raw)); err != nil {
+			return quiet{"invalid " + v.Type().String(), err}
+		}
+		return nil
 	}
 	if v.Type() == durationType {
 		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return errors.New("invalid duration") // time's error quotes the input
+		}
 		v.SetInt(int64(d))
-		return err
+		return nil
 	}
 
 	switch v.Kind() {
@@ -413,25 +458,25 @@ func setValue(v reflect.Value, raw, sep string) error {
 	case reflect.Bool:
 		b, err := strconv.ParseBool(raw)
 		if err != nil {
-			return err
+			return plain(err)
 		}
 		v.SetBool(b)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n, err := strconv.ParseInt(raw, 10, v.Type().Bits())
 		if err != nil {
-			return err
+			return plain(err)
 		}
 		v.SetInt(n)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n, err := strconv.ParseUint(raw, 10, v.Type().Bits())
 		if err != nil {
-			return err
+			return plain(err)
 		}
 		v.SetUint(n)
 	case reflect.Float32, reflect.Float64:
 		n, err := strconv.ParseFloat(raw, v.Type().Bits())
 		if err != nil {
-			return err
+			return plain(err)
 		}
 		v.SetFloat(n)
 	case reflect.Slice:
@@ -452,18 +497,18 @@ func setValue(v reflect.Value, raw, sep string) error {
 			return err
 		}
 		m := reflect.MakeMapWithSize(v.Type(), len(items))
-		for _, item := range items {
+		for i, item := range items {
 			ks, vs, ok := strings.Cut(item, "=")
 			if !ok {
-				return fmt.Errorf("map entry %q has no '='", item)
+				return fmt.Errorf("map entry %d has no '='", i)
 			}
 			k := reflect.New(v.Type().Key()).Elem()
 			if err := setValue(k, strings.TrimSpace(ks), sep); err != nil {
-				return fmt.Errorf("key %q: %w", ks, err)
+				return fmt.Errorf("key of map entry %d: %w", i, err)
 			}
 			val := reflect.New(v.Type().Elem()).Elem()
 			if err := setValue(val, strings.TrimSpace(vs), sep); err != nil {
-				return fmt.Errorf("value for %q: %w", ks, err)
+				return fmt.Errorf("value of map entry %d: %w", i, err)
 			}
 			m.SetMapIndex(k, val)
 		}
@@ -472,6 +517,45 @@ func setValue(v reflect.Value, raw, sep string) error {
 		return fmt.Errorf("unsupported type %s", v.Type())
 	}
 	return nil
+}
+
+// quiet hides an error from parsing code envision does not control: stdlib parsers like
+// netip, time and slog quote all or part of the input, which may be a secret. The original
+// stays reachable through errors.Unwrap and errors.As for callers who want it.
+type quiet struct {
+	msg string
+	err error
+}
+
+func (q quiet) Error() string { return q.msg }
+func (q quiet) Unwrap() error { return q.err }
+
+// plain drops the input from strconv errors, so a secret that fails to parse does not reach logs.
+// The *strconv.NumError stays in the chain, so errors.As and errors.Is(err, strconv.ErrRange) work.
+func plain(err error) error {
+	if ne, ok := err.(*strconv.NumError); ok {
+		return quiet{"strconv." + ne.Func + ": " + ne.Err.Error(), ne}
+	}
+	return err
+}
+
+// supported mirrors the cases setValue handles, so a bad field type fails even when unset.
+func supported(t reflect.Type) bool {
+	if t == durationType || reflect.PointerTo(t).Implements(textUnmarshaler) {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	case reflect.Pointer, reflect.Slice:
+		return supported(t.Elem())
+	case reflect.Map:
+		return supported(t.Key()) && supported(t.Elem())
+	}
+	return false
 }
 
 // splitList splits on sep and trims items. An empty string is an empty list; an empty item is an error.
