@@ -524,6 +524,13 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		l.errs = append(l.errs, fmt.Errorf("envision: field %s: unsupported type %s", f.Name, v.Type()))
 		return
 	}
+	if l.noEffect(f, "a plain field, use env", "prefix") {
+		return
+	}
+	// A parser splits the value itself, and only slices and maps are split.
+	if (p != nil || !isList(v.Type()) && !isMap(v.Type())) && l.noEffect(f, "a field that is not split", "sep") {
+		return
+	}
 	sep := ","
 	if s, ok := f.Tag.Lookup("sep"); ok {
 		if s == "" {
@@ -699,6 +706,9 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		}
 		if vf.Type.Kind() != reflect.Pointer || vf.Type.Elem().Kind() != reflect.Struct {
 			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant field must be a pointer to a struct", t, vf.Name))
+			return
+		}
+		if l.noEffect(vf, "a variant field", "env", "default", "oneof", "sep", "file", "parse", "noprefix") {
 			return
 		}
 		if names == "" {

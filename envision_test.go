@@ -447,6 +447,39 @@ func TestVariantSelectorIgnoredTags(t *testing.T) {
 	}
 }
 
+// Tags other than variant and prefix do nothing on a variant field, so they are errors.
+func TestVariantFieldIgnoredTags(t *testing.T) {
+	type mode struct {
+		Prod *prodConfig `variant:"prod" env:"P" default:"x" oneof:"a" sep:";" file:"true" parse:"p" noprefix:"true"`
+	}
+	_, err := Load[struct{ Mode mode }](Source(map[string]string{"MODE": "prod"}))
+	for _, tag := range []string{"env", "default", "oneof", "sep", "file", "parse", "noprefix"} {
+		if err == nil || !strings.Contains(err.Error(), `field Prod: tag "`+tag+`" has no effect on a variant field`) {
+			t.Errorf("%s: got %v", tag, err)
+		}
+	}
+}
+
+// prefix does nothing on a plain field, and sep does nothing where nothing is split.
+func TestPlainFieldIgnoredTags(t *testing.T) {
+	_, err := Load[struct {
+		Host  string        `prefix:"DB" default:"h"`
+		Port  int           `sep:";" default:"1"`
+		Key   []byte        `sep:";" default:"k"`
+		Times time.Duration `parse:"secs" sep:";" default:"1"`
+	}](Source(map[string]string{}), Parser("secs", func(string) (time.Duration, error) { return 0, nil }))
+	for _, want := range []string{
+		`field Host: tag "prefix" has no effect on a plain field`,
+		`field Port: tag "sep" has no effect`,
+		`field Key: tag "sep" has no effect`,
+		`field Times: tag "sep" has no effect`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
 // Tags that do nothing on a nested struct are errors.
 func TestNestedStructIgnoredTags(t *testing.T) {
 	_, err := Load[struct {

@@ -413,7 +413,8 @@ func (s Storage) Validate() error {
 - A variant set holds only variant fields. A plain field in it would never be loaded, so it is an
   error; put shared settings next to the set instead. Unexported fields and fields tagged
   `env:"-"` are skipped, as everywhere else; an embedded struct is a plain field here too.
-  A variant field itself must be exported.
+  A variant field itself must be exported, and takes only `variant` and `prefix`; any other tag
+  on it is an error.
 - A variant set must be a value field. `*Storage` is an error, and so is `Load[Storage]()`,
   as there is no variable to select with.
 - An unknown value is an error. The default applies only when the variable is unset, and a
@@ -478,7 +479,8 @@ Errors from your own `Validate` methods are shown as they are, so keep values ou
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
 unregistered parser, an empty `sep`, an empty `oneof` or one on a map or a parsed slice, a tag
-that would do nothing (such as `env` on a nested struct), or a mistake in a variant set.
+that would do nothing (such as `env` on a nested struct, `prefix` on a plain field, or `sep` on a
+field that is not a slice or map), or a mistake in a variant set.
 
 ## License
 
