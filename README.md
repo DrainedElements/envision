@@ -68,10 +68,14 @@ Rules:
 
 - A field without an `env` tag uses its name in SCREAMING_SNAKE_CASE: `DatabaseURL` → `DATABASE_URL`.
   Acronyms stay whole: `OAuthToken` → `OAUTH_TOKEN`, `IPv6Addr` → `IPV6_ADDR`, `AllowedURLs` → `ALLOWED_URLS`,
-  `DBIsReady` → `DB_IS_READY`. Two cases guess wrong: a one-letter word at the start joins the next
-  one (`XAxis` → `XAXIS`), and a plural of an acronym ending in I or A in the middle of a name splits
-  as "Is"/"As" (`URIsAllowed` → `UR_IS_ALLOWED`; at the end, `RedirectURIs` → `REDIRECT_URIS` is fine).
-  Use an `env` tag when a derived name is not what you want.
+  `DBIsReady` → `DB_IS_READY`. Some names guess wrong:
+  - a brand name with a capital inside splits in two: `GitHubToken` → `GIT_HUB_TOKEN`
+  - acronyms next to each other join: `JSONAPIURL` → `JSONAPIURL`
+  - a one-letter word at the start joins the next one: `XAxis` → `XAXIS`
+  - a plural of an acronym ending in I or A, in the middle of a name, splits as "Is" or "As":
+    `URIsAllowed` → `UR_IS_ALLOWED` (at the end, `RedirectURIs` → `REDIRECT_URIS` is fine)
+
+  Use an `env` tag when a derived name is not what you want: `` GitHubToken string `env:"GITHUB_TOKEN"` ``.
 - A field without a `default` is required, unless it is a pointer. Required also means not empty:
   `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. See
   [Empty values](#empty-values) for the details.
@@ -262,9 +266,9 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
   such as `url.URL`, add a `parse` tag (see [Custom parsers](#custom-parsers))
 - anything implementing `encoding.TextUnmarshaler`: `netip.Addr`, `time.Time`, `slog.Level`, your own types
 
-Items in slices and maps are trimmed. An empty item (`a,,b`) or a repeated map key (`a=1,a=2`)
-is an error. An empty variable is an error for a required field, like any other; with a default
-or a pointer it gives an empty slice or map. `sep:""` is an error.
+Items in slices and maps are trimmed. An empty item (`a,,b`), an empty map key (`=1`) or a
+repeated map key (`a=1,a=2`) is an error. An empty variable is an error for a required field,
+like any other; with a default or a pointer it gives an empty slice or map. `sep:""` is an error.
 
 Collections inside collections (`[][]string`, `map[string][]int`) are not supported: the inner
 level would be split with the same separator. Use a type with `UnmarshalText` for the items instead.

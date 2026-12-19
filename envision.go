@@ -943,6 +943,9 @@ func setValue(v reflect.Value, raw, sep string) error {
 			if !ok {
 				return fmt.Errorf("map entry %d has no '='", i+1)
 			}
+			if strings.TrimSpace(ks) == "" { // "=10" is a key lost to a typo, as "a,,b" is a lost item
+				return fmt.Errorf("map entry %d has an empty key", i+1)
+			}
 			k := reflect.New(v.Type().Key()).Elem()
 			if err := setValue(k, strings.TrimSpace(ks), sep); err != nil {
 				return fmt.Errorf("key of map entry %d: %w", i+1, err)

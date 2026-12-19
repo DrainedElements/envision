@@ -665,6 +665,11 @@ func TestMapRepeatedKey(t *testing.T) {
 	if _, err := Load[struct{ M map[int]int }](Source(map[string]string{"M": "1=1,01=2"})); err == nil || !strings.Contains(err.Error(), "map entry 2 repeats an earlier key") {
 		t.Errorf("parsed keys: got %v", err)
 	}
+	for _, raw := range []string{"=10,pro=100", "pro=100, = 10"} {
+		if _, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": raw})); err == nil || !strings.Contains(err.Error(), "has an empty key") {
+			t.Errorf("empty key %q: got %v", raw, err)
+		}
+	}
 	if c, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "Free=1,free=2"})); err != nil || len(c.M) != 2 {
 		t.Errorf("case differs: got %v, %v", c.M, err)
 	}
