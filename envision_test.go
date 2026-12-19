@@ -628,6 +628,17 @@ func TestOneofOnMap(t *testing.T) {
 	}
 }
 
+// A parser splits a slice its own way, so oneof would check the wrong items.
+func TestOneofParsedSlice(t *testing.T) {
+	semi := Parser("semi", func(s string) ([]string, error) { return strings.Split(s, ";"), nil })
+	_, err := Load[struct {
+		Tags []string `parse:"semi" oneof:"a,b"`
+	}](semi, Source(map[string]string{"TAGS": "a;b"}))
+	if err == nil || !strings.Contains(err.Error(), "field Tags: oneof does not work with parse on a slice") {
+		t.Errorf("got %v", err)
+	}
+}
+
 // An empty oneof would reject every value, so it is an error even when unset.
 func TestEmptyOneof(t *testing.T) {
 	_, err := Load[struct {
@@ -893,6 +904,17 @@ func TestDotenvEmptyValueCommentsAndKeys(t *testing.T) {
 		if _, err := readDotenv(writeFile(t, "OK=1\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), ":2: invalid key") {
 			t.Errorf("%q: got %v", bad, err)
 		}
+	}
+}
+
+// A lowercase name gets a lowercase suffix, so it reads as one name.
+func TestFileTagLowercase(t *testing.T) {
+	type cfg struct {
+		Password string `env:"db_password" file:"true"`
+	}
+	c, err := Load[cfg](Source(map[string]string{"db_password_file": writeFile(t, "s3cret\n")}))
+	if err != nil || c.Password != "s3cret" {
+		t.Errorf("got %+v, %v", c, err)
 	}
 }
 

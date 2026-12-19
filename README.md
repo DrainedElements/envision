@@ -89,7 +89,7 @@ Runnable examples for every feature are in [examples](examples).
 | `sep:";"` | Separator for slices and maps (default `,`). |
 | `prefix:"DB"` | On a nested struct, a variant set or a variant: prefix for every variable inside it. |
 | `noprefix:"true"` | Ignore all outer prefixes for this field. |
-| `oneof:"a,b"` | Allowed values. On a slice, each item is checked; on a map it is an error. |
+| `oneof:"a,b"` | Allowed values. On a slice, each item is checked; on a map, or a slice with `parse`, it is an error. |
 | `parse:"name"` | Parse with a function registered by `envision.Parser`. See [Custom parsers](#custom-parsers). |
 | `variant:"prod,production"` | Names that select a variant. See [Variants](#variants). |
 | `file:"true"` | Also accept `NAME_FILE`, a path to a file holding the value. See [Secrets from files](#secrets-from-files). |
@@ -185,6 +185,7 @@ type Config struct {
 - The plain name wins when both are set.
 - Trailing newlines (`\n`, `\r\n`) in the file are dropped; anything else is kept as is.
 - Fallback names, prefixes and `RenameAll` apply: `env:"A,B"` accepts `A`, `A_FILE`, `B`, `B_FILE`.
+  A name written all in lowercase gets `_file`: `env:"db_password"` accepts `db_password_file`.
 - `NAME_FILE` can be set in a `.env` file too. A relative path is read from the folder the program
   runs in, not the `.env` file's folder, so prefer absolute paths.
 - An unreadable file is an error that names `NAME_FILE` but not the path.
@@ -472,8 +473,8 @@ if errors.As(err, &parseErr) { … }
 Errors from your own `Validate` methods are shown as they are, so keep values out of those.
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
-unregistered parser, an empty `sep`, an empty `oneof` or one on a map, a tag that would do
-nothing (such as `env` on a nested struct), or a mistake in a variant set.
+unregistered parser, an empty `sep`, an empty `oneof` or one on a map or a parsed slice, a tag
+that would do nothing (such as `env` on a nested struct), or a mistake in a variant set.
 
 ## License
 

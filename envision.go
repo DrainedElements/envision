@@ -26,7 +26,7 @@
 //	prefix   on a nested struct, variant set or variant: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
 //	oneof    comma separated list of allowed values. On a slice, each item is checked. Not on
-//	         a map or a variant set.
+//	         a map, a variant set or a slice with parse.
 //	parse    name of a function registered with [Parser]; it parses the value instead.
 //	variant  on a pointer-to-struct field: names that select it (see Variants).
 //	file     "true" also accepts NAME_FILE, a path to a file holding the value (see Values).
@@ -387,7 +387,11 @@ func (l *loader) keys(f reflect.StructField, prefix string) (keys, fileKeys []st
 	for _, n := range names {
 		keys = append(keys, name(join(prefix, n)))
 		if f.Tag.Get("file") == "true" {
-			fileKeys = append(fileKeys, name(join(join(prefix, n), "FILE")))
+			suffix := "FILE"
+			if strings.ToLower(n) == n { // env:"db_password" reads db_password_file
+				suffix = "file"
+			}
+			fileKeys = append(fileKeys, name(join(join(prefix, n), suffix)))
 		}
 	}
 	return keys, fileKeys
@@ -521,6 +525,10 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		case p == nil && isMap(v.Type()):
 			// It would compare the whole "k=v,..." text, which no allowed value can match.
 			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work on a map", f.Name))
+			return
+		case p != nil && isList(v.Type()):
+			// Items would be split with sep, not the way the parser splits them.
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work with parse on a slice", f.Name))
 			return
 		}
 	}
