@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+// TestMain runs every test and example in an empty environment, so variables already set in a
+// developer's shell (PORT, DATABASE_URL, HOST, ...) cannot change results. Only this process
+// is affected; tests set what they need with t.Setenv.
+func TestMain(m *testing.M) {
+	os.Clearenv()
+	os.Exit(m.Run())
+}
+
 type dbConfig struct {
 	Host string
 	Port int `default:"5432"`
