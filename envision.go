@@ -651,9 +651,11 @@ func splitWords(s string) []string {
 			continue
 		}
 		// "HTTPPort": the last capital of an acronym starts the next word. Not when that would
-		// leave one letter alone ("OAuth", "IPv6", "IDs") or split off a plural "s" ("URLs").
-		acronymEnd := len(cur) > 1 && i+1 < len(r) && unicode.IsLower(r[i+1]) &&
-			!(r[i+1] == 's' && (i+2 == len(r) || !unicode.IsLower(r[i+2])))
+		// leave one letter alone ("OAuth", "IPv6", "IDs") or split off a plural "s" ("URLs"),
+		// unless it is the word "Is" or "As" followed by another word ("DBIsReady").
+		isAs := (c == 'I' || c == 'A') && i+2 < len(r) && r[i+1] == 's' && unicode.IsUpper(r[i+2])
+		plural := i+1 < len(r) && r[i+1] == 's' && (i+2 == len(r) || !unicode.IsLower(r[i+2]))
+		acronymEnd := len(cur) > 1 && i+1 < len(r) && unicode.IsLower(r[i+1]) && (isAs || !plural)
 		if len(cur) > 0 && unicode.IsUpper(c) && (unicode.IsLower(r[i-1]) || unicode.IsDigit(r[i-1]) || acronymEnd) {
 			words, cur = append(words, string(cur)), nil
 		}

@@ -112,8 +112,12 @@ func TestScreamingSnake(t *testing.T) {
 		// Acronyms that start with one capital or end in a plural "s" stay one word.
 		"OAuthToken": "OAUTH_TOKEN", "IPv6Addr": "IPV6_ADDR", "IDs": "IDS", "URLs": "URLS",
 		"AllowedURLs": "ALLOWED_URLS", "PDFsDir": "PDFS_DIR", "IPsAllowed": "IPS_ALLOWED",
-		// The cost: a one-letter word at the start joins the next one.
-		"XAxis": "XAXIS",
+		// "Is" or "As" followed by another word stays a word after an acronym.
+		"DBIsReady": "DB_IS_READY", "APIIsEnabled": "API_IS_ENABLED", "URLAsText": "URL_AS_TEXT",
+		"RedirectURIs": "REDIRECT_URIS", "AllowedAPIs": "ALLOWED_APIS",
+		// The costs: a one-letter word at the start joins the next one, and a plural of an
+		// acronym ending in I or A, in the middle of a name, splits as "Is"/"As".
+		"XAxis": "XAXIS", "URIsAllowed": "UR_IS_ALLOWED",
 	} {
 		if got := screamingSnake(in); got != want {
 			t.Errorf("%s: got %s, want %s", in, got, want)
