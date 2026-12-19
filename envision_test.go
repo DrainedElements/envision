@@ -640,10 +640,10 @@ func (c *csv) UnmarshalText(b []byte) error { *c = strings.Split(string(b), "|")
 // A repeated map key is an error, not a silent overwrite; keys compare after parsing (01 is 1).
 func TestMapRepeatedKey(t *testing.T) {
 	_, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "free=10,pro=100,free=20"}))
-	if err == nil || !strings.Contains(err.Error(), "M: map entry 2 repeats an earlier key") || strings.Contains(err.Error(), "free") {
+	if err == nil || !strings.Contains(err.Error(), "M: map entry 3 repeats an earlier key") || strings.Contains(err.Error(), "free") {
 		t.Errorf("got %v", err)
 	}
-	if _, err := Load[struct{ M map[int]int }](Source(map[string]string{"M": "1=1,01=2"})); err == nil || !strings.Contains(err.Error(), "map entry 1 repeats an earlier key") {
+	if _, err := Load[struct{ M map[int]int }](Source(map[string]string{"M": "1=1,01=2"})); err == nil || !strings.Contains(err.Error(), "map entry 2 repeats an earlier key") {
 		t.Errorf("parsed keys: got %v", err)
 	}
 	if c, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "Free=1,free=2"})); err != nil || len(c.M) != 2 {
@@ -665,11 +665,11 @@ func TestBadValueErrors(t *testing.T) {
 		{"empty map item", func() error {
 			_, err := Load[struct{ M map[string]int }](Source(map[string]string{"M": "a=1,,b=2"}))
 			return err
-		}, "envision: M: empty item at position 1"},
+		}, "envision: M: empty item at position 2"},
 		{"bad map key", func() error {
 			_, err := Load[struct{ M map[int]string }](Source(map[string]string{"M": "x=1"}))
 			return err
-		}, "envision: M: key of map entry 0: strconv.ParseInt: invalid syntax"},
+		}, "envision: M: key of map entry 1: strconv.ParseInt: invalid syntax"},
 	} {
 		if err := tc.load(); err == nil || err.Error() != tc.want {
 			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
@@ -792,7 +792,7 @@ func TestValidateItems(t *testing.T) {
 		t.Fatalf("valid: %v", err)
 	}
 	_, err := Load[cfg](Source(map[string]string{"PS": "1,-5", "KS": "-1=1", "VS": "a=-1"}))
-	for _, want := range []string{"PS: item 1: must be positive", "KS: map key: must be positive", "VS: map value: must be positive"} {
+	for _, want := range []string{"PS: item 2: must be positive", "KS: map key: must be positive", "VS: map value: must be positive"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
@@ -831,7 +831,7 @@ func TestValidateItemsOrderAndChanges(t *testing.T) {
 		t.Errorf("nil map: got %#v, %v", z.M, err)
 	}
 	_, err = Load[struct{ L checkedList }](Source(map[string]string{"L": "1,-5"}))
-	if err == nil || !strings.Contains(err.Error(), "L: item 1: must be positive") || strings.Contains(err.Error(), "list check") {
+	if err == nil || !strings.Contains(err.Error(), "L: item 2: must be positive") || strings.Contains(err.Error(), "list check") {
 		t.Errorf("order: got %v", err)
 	}
 }
@@ -945,7 +945,7 @@ func (checkedMode) Validate() error { return errors.New("mode check failed") }
 // An empty list item, a .env line without "=", and Validate on a variant set are errors.
 func TestSmallRules(t *testing.T) {
 	t.Setenv("V", "a,,b")
-	if _, err := Load[struct{ V []string }](); err == nil || !strings.Contains(err.Error(), "V: empty item at position 1") {
+	if _, err := Load[struct{ V []string }](); err == nil || !strings.Contains(err.Error(), "V: empty item at position 2") {
 		t.Errorf("empty item: got %v", err)
 	}
 
@@ -983,7 +983,7 @@ func TestOneofSlice(t *testing.T) {
 		t.Errorf("valid: got %+v, %v", c, err)
 	}
 	t.Setenv("ROLES", "admin,root")
-	if _, err := Load[cfg](); err == nil || !strings.Contains(err.Error(), "ROLES: item 1 is not one of admin,user") {
+	if _, err := Load[cfg](); err == nil || !strings.Contains(err.Error(), "ROLES: item 2 is not one of admin,user") {
 		t.Errorf("invalid: got %v", err)
 	}
 }

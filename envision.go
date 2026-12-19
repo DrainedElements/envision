@@ -81,7 +81,8 @@
 //
 // [Load] reports every problem at once, joined with [errors.Join]; a mistake in the options is
 // reported alone, before any variable is read. Messages name the variable but never include
-// its value, since it may be a secret. Errors from UnmarshalText methods and [Parser]
+// its value, since it may be a secret; a bad slice or map item is named by its position,
+// counted from 1. Errors from UnmarshalText methods and [Parser]
 // functions are shown only as "invalid <type>"; the original stays in the chain, so
 // [errors.As] still finds it:
 //
@@ -656,7 +657,7 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 			items, _ := splitList(raw, sep) // a bad list is reported by setValue below
 			for i, item := range items {
 				if !slices.Contains(allowed, item) {
-					l.errs = append(l.errs, fmt.Errorf("envision: %s: item %d is not one of %s", key, i, oneof))
+					l.errs = append(l.errs, fmt.Errorf("envision: %s: item %d is not one of %s", key, i+1, oneof))
 					return
 				}
 			}
@@ -696,7 +697,7 @@ func validateItems(v reflect.Value) error {
 	case isList(v.Type()):
 		for i := range v.Len() {
 			if err := validate(v.Index(i)); err != nil {
-				return fmt.Errorf("item %d: %w", i, err)
+				return fmt.Errorf("item %d: %w", i+1, err)
 			}
 		}
 	case isMap(v.Type()):
@@ -960,7 +961,7 @@ func setValue(v reflect.Value, raw, sep string) error {
 		s := reflect.MakeSlice(v.Type(), len(items), len(items))
 		for i, item := range items {
 			if err := setValue(s.Index(i), item, sep); err != nil {
-				return fmt.Errorf("item %d: %w", i, err)
+				return fmt.Errorf("item %d: %w", i+1, err)
 			}
 		}
 		v.Set(s)
@@ -973,19 +974,19 @@ func setValue(v reflect.Value, raw, sep string) error {
 		for i, item := range items {
 			ks, vs, ok := strings.Cut(item, "=")
 			if !ok {
-				return fmt.Errorf("map entry %d has no '='", i)
+				return fmt.Errorf("map entry %d has no '='", i+1)
 			}
 			k := reflect.New(v.Type().Key()).Elem()
 			if err := setValue(k, strings.TrimSpace(ks), sep); err != nil {
-				return fmt.Errorf("key of map entry %d: %w", i, err)
+				return fmt.Errorf("key of map entry %d: %w", i+1, err)
 			}
 			if m.MapIndex(k).IsValid() {
 				// The later value would silently win; no key in the message, as keys are values.
-				return fmt.Errorf("map entry %d repeats an earlier key", i)
+				return fmt.Errorf("map entry %d repeats an earlier key", i+1)
 			}
 			val := reflect.New(v.Type().Elem()).Elem()
 			if err := setValue(val, strings.TrimSpace(vs), sep); err != nil {
-				return fmt.Errorf("value of map entry %d: %w", i, err)
+				return fmt.Errorf("value of map entry %d: %w", i+1, err)
 			}
 			m.SetMapIndex(k, val)
 		}
@@ -1064,7 +1065,7 @@ func splitList(raw, sep string) ([]string, error) {
 	for i, item := range items {
 		items[i] = strings.TrimSpace(item)
 		if items[i] == "" {
-			return nil, fmt.Errorf("empty item at position %d", i)
+			return nil, fmt.Errorf("empty item at position %d", i+1)
 		}
 	}
 	return items, nil

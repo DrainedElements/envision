@@ -503,6 +503,9 @@ envision: MODE: value is not one of dev,prod
 
 A mistake in the options, such as one given twice, is reported alone, before any variable is read.
 
+A bad item in a slice or map is named by its position, counted from 1: with `ROLES=admin,root`,
+`item 2` is `root`.
+
 Errors name the variable and the problem, never the value, since variables often hold secrets.
 Many parsers quote their input, the standard library's included (`netip`, `time`, `slog`), so an
 error from an `UnmarshalText` method or a `Parser` function is shown only as `invalid <type>`:

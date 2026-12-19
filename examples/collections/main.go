@@ -2,7 +2,7 @@
 //
 //	go run ./examples/collections
 //	ALLOWED_ORIGINS="https://a.com;https://b.com" RATE_LIMITS="free=10,pro=1000" go run ./examples/collections
-//	ROLES=admin,root go run ./examples/collections   // oneof checks each item: "item 1 is not one of …"
+//	ROLES=admin,root go run ./examples/collections   // oneof checks each item: "item 2 is not one of …"
 package main
 
 import (

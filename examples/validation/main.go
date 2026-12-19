@@ -3,7 +3,7 @@
 //
 //	go run ./examples/validation
 //	PORT=70000 go run ./examples/validation               // field check fails
-//	BACKUP_PORTS=9000,70000 go run ./examples/validation  // each slice item is checked: "item 1: …"
+//	BACKUP_PORTS=9000,70000 go run ./examples/validation  // each slice item is checked: "item 2: …"
 //	ADMIN=mallory go run ./examples/validation            // struct check fails
 //	ENV=staging go run ./examples/validation              // oneof fails
 package main
