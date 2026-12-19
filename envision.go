@@ -482,10 +482,17 @@ func (l *loader) loadField(f reflect.StructField, v reflect.Value, prefix string
 		}
 		sep = s
 	}
-	if _, ok := f.Tag.Lookup("oneof"); ok && p == nil && isMap(v.Type()) {
-		// It would compare the whole "k=v,..." text, which no allowed value can match.
-		l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work on a map", f.Name))
-		return
+	if oneof, ok := f.Tag.Lookup("oneof"); ok {
+		switch {
+		case strings.Trim(oneof, ", \t") == "":
+			// It would reject every value.
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof lists no values", f.Name))
+			return
+		case p == nil && isMap(v.Type()):
+			// It would compare the whole "k=v,..." text, which no allowed value can match.
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: oneof does not work on a map", f.Name))
+			return
+		}
 	}
 
 	if l.vars != nil {
@@ -583,7 +590,9 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 			names = vf.Name
 		}
 		for _, n := range strings.Split(names, ",") {
-			n = strings.TrimSpace(n)
+			if n = strings.TrimSpace(n); n == "" {
+				continue // a stray comma, as in env tags; no value could select it
+			}
 			if slices.ContainsFunc(options, func(o string) bool { return strings.EqualFold(o, n) }) {
 				// The first match wins, so a second variant with this name could never be chosen.
 				l.errs = append(l.errs, fmt.Errorf("envision: %s: variant name %q is used twice", t, n))

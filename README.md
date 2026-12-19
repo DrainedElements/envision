@@ -212,7 +212,8 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
 ## Supported types
 
 - `string`, `bool`, all ints, uints and floats
-- `time.Duration` (`5s`, `1h30m`)
+- `time.Duration` (`5s`, `1h30m`). A named type like `type Timeout time.Duration` reads as a
+  plain number of nanoseconds; give it an `UnmarshalText` method or a `parse` tag instead.
 - pointers: optional, `nil` when unset
 - slices: `a,b,c`
 - maps: `k1=v1,k2=v2`
@@ -283,6 +284,8 @@ func (c Config) Validate() error {
 ```
 
 A struct's `Validate` only runs when all its fields loaded, so it never sees half-filled data.
+The `Validate` of an embedded struct can run twice, for itself and again as its parent's promoted
+method, so keep `Validate` free of side effects.
 
 ## Variants
 
@@ -391,6 +394,7 @@ func (s Storage) Validate() error {
   pointer to a struct. A field that is not is an error, whichever variant is chosen and even
   when the selector is unset.
 - `variant:"a,b"` lists the values that select it; an empty `variant:""` uses the field name.
+  Empty names from a stray comma (`variant:"a,"`) are skipped.
   A name used by two variants is an error, as the second could never be chosen.
 - A variant set holds only variant fields. A plain field in it would never be loaded, so it is an
   error; put shared settings next to the set instead. Unexported fields and fields tagged
@@ -454,8 +458,8 @@ if errors.As(err, &parseErr) { … }
 Errors from your own `Validate` methods are shown as they are, so keep values out of those.
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
-unregistered parser, an empty `sep`, `oneof` on a map, a tag that would do nothing (such as `env`
-on a nested struct), or a mistake in a variant set.
+unregistered parser, an empty `sep`, an empty `oneof` or one on a map, a tag that would do
+nothing (such as `env` on a nested struct), or a mistake in a variant set.
 
 ## Coming from envoke
 

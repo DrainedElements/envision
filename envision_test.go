@@ -570,6 +570,29 @@ func TestOneofOnMap(t *testing.T) {
 	}
 }
 
+// An empty oneof would reject every value, so it is an error even when unset.
+func TestEmptyOneof(t *testing.T) {
+	_, err := Load[struct {
+		M string `oneof:" , "`
+	}]()
+	if err == nil || !strings.Contains(err.Error(), "field M: oneof lists no values") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A stray comma in a variant tag adds no empty name.
+func TestVariantStrayComma(t *testing.T) {
+	type mode struct {
+		Prod *prodConfig `variant:"prod,"`
+	}
+	_, err := Load[struct {
+		Mode mode
+	}](Source(map[string]string{"MODE": "dev"}))
+	if err == nil || !strings.HasSuffix(err.Error(), "value matches no variant of prod") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestEmptySep(t *testing.T) {
 	_, err := Load[struct {
 		H []string `sep:""`
