@@ -574,6 +574,23 @@ func TestNumErrorStaysInChain(t *testing.T) {
 	}
 }
 
+// Unsigned ints load up to their size and refuse a minus sign.
+func TestUints(t *testing.T) {
+	cfg, err := Load[struct{ U uint8 }](Source(map[string]string{"U": "255"}))
+	if err != nil || cfg.U != 255 {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+	// Parsed at the field's size: 256 must fail, not wrap to 0 in a uint8.
+	if _, err := Load[struct{ U uint8 }](Source(map[string]string{"U": "256"})); err == nil ||
+		!strings.Contains(err.Error(), "U: strconv.ParseUint: value out of range") {
+		t.Errorf("too big: got %v", err)
+	}
+	if _, err := Load[struct{ U uint }](Source(map[string]string{"U": "-1"})); err == nil ||
+		!strings.Contains(err.Error(), "U: strconv.ParseUint: invalid syntax") {
+		t.Errorf("negative: got %v", err)
+	}
+}
+
 // Any name in the real environment beats every name in the .env file, whatever the name order.
 func TestRealEnvBeatsDotenvForFallbackNames(t *testing.T) {
 	path := writeFile(t, "PORT=1111\nHOST=file-host\n")
