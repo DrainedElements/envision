@@ -243,11 +243,19 @@ func TestEmptyEnvNamesAreSkipped(t *testing.T) {
 	cfg, err := Load[struct {
 		X string `env:"X," default:"x"`
 		Y string `env:",Y"`
-		Z string `env:" , " default:"z"` // all empty: falls back to the field name
-		S string `env:" - "`             // skipped, as spaces around names are trimmed
+		Z string `env:"" default:"z"` // empty tag: falls back to the field name
+		S string `env:" - "`          // skipped, as spaces around names are trimmed
 	}](Prefix("APP"))
 	if err != nil || cfg.X != "x" || cfg.Y != "y" || cfg.Z != "z" || cfg.S != "" {
 		t.Errorf("got %+v, %v", cfg, err)
+	}
+
+	// Only commas and spaces is a typo, not a wish for the field name.
+	_, err = Load[struct {
+		Z string `env:" , " default:"z"`
+	}](Source(map[string]string{}))
+	if err == nil || !strings.Contains(err.Error(), "field Z: env tag has no names") {
+		t.Errorf("got %v", err)
 	}
 }
 
@@ -501,10 +509,12 @@ func TestUnsupportedTypeWhenUnset(t *testing.T) {
 	_, err := Load[struct {
 		C  *chan int
 		F  func()
+		P  **positive         // a Validate on positive would never run
 		OK *map[string][]byte // []byte values are bytes, not a nested list
 	}]()
 	if err == nil || !strings.Contains(err.Error(), "field C: unsupported type *chan int") ||
-		!strings.Contains(err.Error(), "field F: unsupported type func()") || strings.Contains(err.Error(), "OK") {
+		!strings.Contains(err.Error(), "field F: unsupported type func()") ||
+		!strings.Contains(err.Error(), "field P: unsupported type **envision.positive") || strings.Contains(err.Error(), "OK") {
 		t.Errorf("got %v", err)
 	}
 }
@@ -1189,6 +1199,7 @@ func TestUsage(t *testing.T) {
 	}
 	type storage struct {
 		S3    *s3    `variant:"s3" prefix:"S3"`
+		Skip  string `env:"-"` // skipped: Usage must not shift the next variant's label onto it
 		Local *local `variant:"local,disk"`
 	}
 	type cfg struct {
@@ -1453,6 +1464,7 @@ func TestOptionMistakes(t *testing.T) {
 		{[]Option{RenameAll(KebabCase), RenameAll(SnakeCase)}, "option RenameAll is given twice"},
 		{[]Option{Dotenv("")}, "Dotenv path is empty"},
 		{[]Option{RenameAll(nil)}, "RenameAll case is nil"},
+		{[]Option{Parser[int]("n", nil)}, `parser "n" is nil`},
 	} {
 		// Only the option error: a field loaded with the wrong option would add noise such as "B_X is not set".
 		if _, err := Load[struct{ X string }](tc.opts...); err == nil || !strings.Contains(err.Error(), tc.want) ||
@@ -1473,5 +1485,62 @@ func TestParserMapKept(t *testing.T) {
 	}](Source(map[string]string{"M": "x"}), Parser("m", func(string) (map[string]int, error) { return shared, nil }))
 	if err != nil || reflect.ValueOf(c.M).UnsafePointer() != reflect.ValueOf(shared).UnsafePointer() {
 		t.Fatalf("got a copy, %v", err)
+	}
+}
+
+// A parse tag skips the type check, so a **T field can load; Validate on T must still run.
+func TestParserPointerPointerValidates(t *testing.T) {
+	p := Parser("p", func(s string) (*positive, error) { n, err := strconv.Atoi(s); v := positive(n); return &v, err })
+	_, err := Load[struct {
+		P **positive `parse:"p"`
+	}](Source(map[string]string{"P": "-1"}), p)
+	if err == nil || !strings.Contains(err.Error(), "P: must be positive") {
+		t.Errorf("got %v", err)
+	}
+	// Map items too: hasValidate must look through every pointer, as validate does.
+	v := positive(-1)
+	pv := &v
+	_, err = Load[struct {
+		M map[string]**positive `parse:"m"`
+	}](Source(map[string]string{"M": "x"}), Parser("m", func(string) (map[string]**positive, error) {
+		return map[string]**positive{"a": &pv}, nil
+	}))
+	if err == nil || !strings.Contains(err.Error(), "M: map value: must be positive") {
+		t.Errorf("map: got %v", err)
+	}
+}
+
+// Two fields reading one unset variable give one error, not two.
+func TestSharedVariableReportedOnce(t *testing.T) {
+	type a struct{ LogLevel string }
+	type b struct{ LogLevel string }
+	_, err := Load[struct {
+		A a
+		B b
+	}](Source(map[string]string{}))
+	if err == nil || strings.Count(err.Error(), "LOG_LEVEL is not set") != 1 {
+		t.Errorf("got %v", err)
+	}
+}
+
+type hostCheck struct{ Host string }
+
+func (h hostCheck) Validate() error {
+	if h.Host == "localhost" {
+		return errors.New("host must not be localhost")
+	}
+	return nil
+}
+
+// Two structs of one type failing Validate are two problems: the prefix keeps them apart.
+func TestStructValidateNamesPrefix(t *testing.T) {
+	_, err := Load[struct {
+		Primary hostCheck `prefix:"PRIMARY"`
+		Backup  hostCheck `prefix:"BACKUP"`
+	}](Prefix("APP"), Source(map[string]string{"APP_PRIMARY_HOST": "localhost", "APP_BACKUP_HOST": "localhost"}))
+	for _, want := range []string{"envision.hostCheck (prefix APP_PRIMARY): host must", "envision.hostCheck (prefix APP_BACKUP): host must"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
 	}
 }

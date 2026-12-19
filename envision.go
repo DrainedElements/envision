@@ -186,6 +186,11 @@ func Parser[T any](name string, fn func(string) (T, error)) Option {
 		if l.parsers == nil {
 			l.parsers = map[string]parser{}
 		}
+		if fn == nil {
+			// It would panic on the first field that uses it, as RenameAll(nil) would without its check.
+			l.errs = append(l.errs, fmt.Errorf("envision: parser %q is nil", name))
+			return
+		}
 		if _, dup := l.parsers[name]; dup {
 			// The later one would silently win.
 			l.errs = append(l.errs, fmt.Errorf("envision: parser %q is registered twice", name))
@@ -277,7 +282,16 @@ func (l *loader) run(v reflect.Value) error {
 		return fmt.Errorf("envision: variant set %s must be a field, it needs a variable to select with", v.Type())
 	}
 	l.loadStruct(v, l.prefix)
-	return errors.Join(l.errs...)
+	// Two fields can read one variable (a shared LOG_LEVEL): report its problem once, as Usage lists it once.
+	seen := map[string]bool{}
+	errs := l.errs[:0]
+	for _, e := range l.errs {
+		if !seen[e.Error()] {
+			seen[e.Error()] = true
+			errs = append(errs, e)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Var describes one variable a struct reads, as listed by [Usage].
@@ -346,6 +360,11 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		if l.notTrue(f, "noprefix", "file") {
 			continue
 		}
+		if env := f.Tag.Get("env"); env != "" && len(strings.FieldsFunc(env, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })) == 0 {
+			// env:" , " is a typo that would silently read the field's own name; env:"" still does, as variant:"" does.
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: env tag has no names", f.Name))
+			continue
+		}
 		pre := prefix
 		if f.Tag.Get("noprefix") == "true" {
 			pre = ""
@@ -383,7 +402,12 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 	// Only validate a struct whose own fields loaded, so its Validate never sees half-filled data.
 	if len(l.errs) == before && l.vars == nil {
 		if err := validate(v); err != nil {
-			l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", t, err))
+			// The prefix tells Primary DB from Backup DB, and keeps run from merging their errors as one.
+			name := t.String()
+			if prefix != "" {
+				name += " (prefix " + prefix + ")"
+			}
+			l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", name, err))
 		}
 	}
 }
@@ -695,7 +719,7 @@ var validatorType = reflect.TypeFor[Validator]()
 
 // hasValidate reports whether validate can find a Validate method on a value of type t.
 func hasValidate(t reflect.Type) bool {
-	if t.Kind() == reflect.Pointer {
+	for t.Kind() == reflect.Pointer { // as validate does
 		t = t.Elem()
 	}
 	return reflect.PointerTo(t).Implements(validatorType)
@@ -844,7 +868,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 }
 
 func validate(v reflect.Value) error {
-	if v.Kind() == reflect.Pointer {
+	for v.Kind() == reflect.Pointer { // a parser may return *T for a **T field
 		if v.IsNil() {
 			return nil
 		}
@@ -999,7 +1023,8 @@ func supported(t reflect.Type) bool {
 		reflect.Float32, reflect.Float64:
 		return true
 	case reflect.Pointer:
-		return supported(t.Elem())
+		// **T only adds a level nobody needs; a parser may still return one, and validate handles it.
+		return t.Elem().Kind() != reflect.Pointer && supported(t.Elem())
 	case reflect.Slice:
 		return t.Elem().Kind() == reflect.Uint8 || (supported(t.Elem()) && !isList(t.Elem()) && !isMap(t.Elem()))
 	case reflect.Map:

@@ -38,6 +38,16 @@ Requires Go 1.26 or later. No dependencies outside the standard library.
 ## Quick start
 
 ```go
+package main
+
+import (
+    "fmt"
+    "log"
+    "time"
+
+    "github.com/DrainedElements/envision"
+)
+
 type Config struct {
     Port    int           `env:"PORT,HTTP_PORT" default:"8080"` // HTTP_PORT is a fallback
     Hosts   []string      `sep:";"`                            // HOSTS=a.com;b.com
@@ -87,7 +97,7 @@ Runnable examples for every feature are in [examples](examples).
 
 | Tag | Meaning |
 |---|---|
-| `env:"A,B"` | Variable names, tried in order. `env:"-"` skips the field. |
+| `env:"A,B"` | Variable names, tried in order. `env:"-"` skips the field. A tag of only commas and spaces is an error. |
 | `default:"…"` | Used when no variable is set. Parsed and validated like a real value. |
 | `sep:";"` | Separator for slices and maps (default `,`). |
 | `prefix:"DB"` | On a nested struct, a variant set or a variant: prefix for every variable inside it. |
@@ -214,7 +224,8 @@ type Config struct {
 }
 ```
 
-- The plain name wins when both are set.
+- The plain name wins when both are set in the same place. A `NAME_FILE` in the real environment
+  still beats `NAME` in a `.env` file, as the real environment always wins.
 - Trailing newlines (`\n`, `\r\n`) in the file are dropped; anything else is kept as is.
 - Fallback names, prefixes and `RenameAll` apply: `env:"A,B"` accepts `A`, `A_FILE`, `B`, `B_FILE`.
   A name written all in lowercase gets `_file`: `env:"db_password"` accepts `db_password_file`.
@@ -258,7 +269,7 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
   same forms of false (`false`, `f`, `0`, …); `yes`, `no`, `on` and `off` are errors.
 - `time.Duration` (`5s`, `1h30m`). A named type like `type Timeout time.Duration` reads as a
   plain number of nanoseconds; give it an `UnmarshalText` method or a `parse` tag instead.
-- pointers: optional, `nil` when unset
+- pointers: optional, `nil` when unset. A pointer to a pointer (`**int`) is not supported
 - slices: `a,b,c`
 - maps: `k1=v1,k2=v2`
 - `[]byte`: the text as is, for keys and secrets (not a list of numbers)
@@ -311,7 +322,7 @@ type Config struct {
 cfg, err := envision.Load[Config](seconds)
 ```
 
-An unregistered parser name, a name registered twice, or a type mismatch is an error, even when
+An unregistered parser name, a name registered twice, a nil function, or a type mismatch is an error, even when
 the variable is unset.
 A parser's error is shown as `invalid <type>` (see [Errors](#errors)).
 A parser handles the whole value; to parse each item of a slice or map, give the item type an
@@ -349,6 +360,7 @@ func (c Config) Validate() error {
 ```
 
 A struct's `Validate` only runs when all its fields loaded, so it never sees half-filled data.
+Its error names the struct type and, if it has one, its prefix: `envision: main.DB (prefix PRIMARY): …`.
 The `Validate` of an embedded struct can run twice, for itself and again as its parent's promoted
 method. Changing the value is fine if doing it twice gives the same result (lowercasing is), but
 avoid other side effects such as logging or counting.
@@ -517,6 +529,7 @@ envision: MODE: value is not one of dev,prod
 ```
 
 A mistake in the options, such as one given twice, is reported alone, before any variable is read.
+The same problem with a variable read by several fields, such as a shared `LOG_LEVEL` left unset, is listed once.
 
 A bad item in a slice or map is named by its position, counted from 1: with `ROLES=admin,root`,
 `item 2` is `root`.
@@ -539,7 +552,7 @@ if errors.As(err, &parseErr) { … }
 Errors from your own `Validate` methods are shown as they are, so keep values out of those.
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
-unregistered parser, an empty `sep`, `file` or `noprefix` set to anything but `"true"`, an
+unregistered parser, an `env` tag with no names, an empty `sep`, `file` or `noprefix` set to anything but `"true"`, an
 empty `oneof` or one on a map or a parsed slice, an unexported embedded type that is one value,
 a tag that would do nothing (such as `env` on a nested struct, `prefix` on a plain field, or
 `sep` on a field that is not a slice or map), or a mistake in a variant set.
