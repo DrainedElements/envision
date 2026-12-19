@@ -1296,3 +1296,51 @@ func TestVariantDocs(t *testing.T) {
 		t.Errorf("embedded struct in set: %v", err)
 	}
 }
+
+// file and noprefix only take "true"; any other value would silently do nothing.
+func TestTrueOnlyTags(t *testing.T) {
+	_, err := Load[struct {
+		Pw   *string `file:"True"`
+		Host string  `noprefix:"yes" default:"h"`
+	}](Source(map[string]string{"PW_FILE": "/etc/hosts"}))
+	for _, want := range []string{
+		`field Pw: tag "file" must be "true" or left out`,
+		`field Host: tag "noprefix" must be "true" or left out`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}
+
+// Only spaces in a required slice or map is as empty as "", since it splits into no items.
+func TestBlankCollectionIsEmpty(t *testing.T) {
+	_, err := Load[struct {
+		Hosts  []string
+		Limits map[string]int
+		Name   string
+	}](Source(map[string]string{"HOSTS": "  ", "LIMITS": " ", "NAME": " "}))
+	want := "envision: HOSTS is empty\nenvision: LIMITS is empty"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got\n%v\nwant\n%v", err, want)
+	}
+}
+
+func TestParserRegisteredTwice(t *testing.T) {
+	p := func(string) (int, error) { return 1, nil }
+	_, err := Load[struct{}](Parser("n", p), Parser("n", p))
+	if err == nil || !strings.Contains(err.Error(), `parser "n" is registered twice`) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A map with nothing to validate is not copied, so a Parser's own map is the one loaded.
+func TestParserMapKept(t *testing.T) {
+	shared := map[string]int{"a": 1}
+	c, err := Load[struct {
+		M map[string]int `parse:"m"`
+	}](Source(map[string]string{"M": "x"}), Parser("m", func(string) (map[string]int, error) { return shared, nil }))
+	if err != nil || reflect.ValueOf(c.M).UnsafePointer() != reflect.ValueOf(shared).UnsafePointer() {
+		t.Fatalf("got a copy, %v", err)
+	}
+}

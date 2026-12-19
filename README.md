@@ -76,6 +76,9 @@ Rules:
   `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. An empty
   value must still parse: that works for strings, `[]byte`, slices and maps, but not for numbers,
   durations or most `UnmarshalText` types, so `PORT=` on a `*int` is an error, not `nil`.
+  A default does not help either: set but empty counts as set, so `PORT=` on an `int` with
+  `default:"8080"` is an error, not 8080. Unset the variable to get the default. For a slice
+  or map, a value of only spaces is as empty as `""`.
 - Unexported fields and fields tagged `env:"-"` are skipped.
 
 Runnable examples for every feature are in [examples](examples).
@@ -225,8 +228,9 @@ A nested struct field only takes `prefix` and `noprefix`; `env`, `default`, `one
 
 ## Supported types
 
-- `string`, `bool`, all ints, uints and floats. A `bool` accepts `true`, `TRUE`, `True`, `t`,
-  `T`, `1` and the same forms of false (`false`, `f`, `0`, …); `yes`, `no`, `on` and `off` are errors.
+- `string`, `bool`, all ints, uints and floats. Numbers are base 10: `0x1F90` and `1_000` are
+  errors. A `bool` accepts `true`, `TRUE`, `True`, `t`, `T`, `1` and the same forms of false
+  (`false`, `f`, `0`, …); `yes`, `no`, `on` and `off` are errors.
 - `time.Duration` (`5s`, `1h30m`). A named type like `type Timeout time.Duration` reads as a
   plain number of nanoseconds; give it an `UnmarshalText` method or a `parse` tag instead.
 - pointers: optional, `nil` when unset
@@ -265,7 +269,8 @@ type Config struct {
 cfg, err := envision.Load[Config](seconds)
 ```
 
-An unregistered parser name or a type mismatch is an error, even when the variable is unset.
+An unregistered parser name, a name registered twice, or a type mismatch is an error, even when
+the variable is unset.
 A parser's error is shown as `invalid <type>` (see [Errors](#errors)).
 A parser handles the whole value; to parse each item of a slice or map, give the item type an
 `UnmarshalText` method instead.
@@ -484,9 +489,10 @@ if errors.As(err, &parseErr) { … }
 Errors from your own `Validate` methods are shown as they are, so keep values out of those.
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
-unregistered parser, an empty `sep`, an empty `oneof` or one on a map or a parsed slice, a tag
-that would do nothing (such as `env` on a nested struct, `prefix` on a plain field, or `sep` on a
-field that is not a slice or map), or a mistake in a variant set.
+unregistered parser, an empty `sep`, `file` or `noprefix` set to anything but `"true"`, an
+empty `oneof` or one on a map or a parsed slice, a tag that would do nothing (such as `env` on
+a nested struct, `prefix` on a plain field, or `sep` on a field that is not a slice or map), or a
+mistake in a variant set.
 
 ## License
 

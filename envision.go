@@ -189,7 +189,8 @@ func CamelCase(words []string) string {
 }
 
 // Parser registers fn under name, for fields tagged parse:"name". The field's type must be
-// T or *T. Use it for types you do not own or formats the defaults do not read:
+// T or *T. Registering a name twice is an error. Use it for types you do not own or formats
+// the defaults do not read:
 //
 //	envision.Parser("seconds", func(s string) (time.Duration, error) {
 //		n, err := strconv.Atoi(s)
@@ -202,6 +203,10 @@ func Parser[T any](name string, fn func(string) (T, error)) Option {
 	return func(l *loader) {
 		if l.parsers == nil {
 			l.parsers = map[string]parser{}
+		}
+		if _, dup := l.parsers[name]; dup {
+			// The later one would silently win.
+			l.errs = append(l.errs, fmt.Errorf("envision: parser %q is registered twice", name))
 		}
 		l.parsers[name] = parser{typ: reflect.TypeFor[T](), fn: func(s string) (reflect.Value, error) {
 			t, err := fn(s)
@@ -332,6 +337,9 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		if (!f.IsExported() && !embedded) || f.Tag.Get("env") == "-" {
 			continue
 		}
+		if l.notTrue(f, "noprefix", "file") {
+			continue
+		}
 		pre := prefix
 		if f.Tag.Get("noprefix") == "true" {
 			pre = ""
@@ -379,6 +387,19 @@ func (l *loader) noEffect(f reflect.StructField, what string, tags ...string) bo
 		if _, ok := f.Tag.Lookup(tag); ok {
 			found = true
 			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on %s", f.Name, tag, what))
+		}
+	}
+	return found
+}
+
+// notTrue reports each of tags set on f to anything but "true", as it would silently do nothing;
+// it returns true if any was.
+func (l *loader) notTrue(f reflect.StructField, tags ...string) bool {
+	found := false
+	for _, tag := range tags {
+		if v, ok := f.Tag.Lookup(tag); ok && v != "true" {
+			found = true
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q must be \"true\" or left out", f.Name, tag))
 		}
 	}
 	return found
@@ -492,6 +513,9 @@ func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (
 	keys, fileKeys := l.keys(f, prefix)
 	key, raw, found, err := l.lookupField(f, keys, fileKeys)
 	_, hasDefault := f.Tag.Lookup("default")
+	_, parsed := f.Tag.Lookup("parse")
+	// "  " would split into an empty list, so for a slice or map it is as empty as "".
+	empty := raw == "" || !parsed && (isList(v.Type()) || isMap(v.Type())) && strings.TrimSpace(raw) == ""
 	switch {
 	case err != nil:
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
@@ -499,7 +523,7 @@ func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (
 		if v.Kind() != reflect.Pointer {
 			l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(tried(keys, fileKeys), " or ")))
 		}
-	case raw == "" && v.Kind() != reflect.Pointer && !hasDefault:
+	case empty && v.Kind() != reflect.Pointer && !hasDefault:
 		// Set but empty (DB_HOST=) is almost always a deployment mistake; default:"" allows it.
 		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
 	default:
@@ -629,8 +653,8 @@ func validateItems(v reflect.Value) error {
 			}
 		}
 	case isMap(v.Type()):
-		if v.IsNil() {
-			return nil // nothing to check, and a nil map from a Parser must stay nil
+		if v.IsNil() || !hasValidate(v.Type().Key()) && !hasValidate(v.Type().Elem()) {
+			return nil // nothing to check; the map, maybe a Parser's own, stays as it is
 		}
 		// No index or key in errors: map order is random, and keys are values.
 		// Checked values go into a new map, keeping what a pointer-receiver Validate changed, as
@@ -650,6 +674,16 @@ func validateItems(v reflect.Value) error {
 		v.Set(checked)
 	}
 	return nil
+}
+
+var validatorType = reflect.TypeFor[Validator]()
+
+// hasValidate reports whether validate can find a Validate method on a value of type t.
+func hasValidate(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return reflect.PointerTo(t).Implements(validatorType)
 }
 
 // addressable copies x, as map entries are not addressable and validate needs that.
