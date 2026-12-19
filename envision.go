@@ -44,7 +44,8 @@
 // A field without a default must be set and not empty, unless it is a pointer, which stays
 // nil when unset; default:"" allows an empty value. A file:"true" field can instead read its
 // value from the file NAME_FILE names, as Docker and Kubernetes secrets are delivered; the
-// plain name wins, and trailing newlines are dropped.
+// plain name wins, and trailing newlines are dropped. Values from the environment are used as
+// is, not trimmed: a string keeps a trailing newline, and " 8080" is not a valid int.
 //
 // Bools read what [strconv.ParseBool] accepts: 1, t, T, TRUE, true, True and the same forms
 // of false. Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and

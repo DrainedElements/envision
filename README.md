@@ -73,12 +73,8 @@ Rules:
   as "Is"/"As" (`URIsAllowed` → `UR_IS_ALLOWED`; at the end, `RedirectURIs` → `REDIRECT_URIS` is fine).
   Use an `env` tag when a derived name is not what you want.
 - A field without a `default` is required, unless it is a pointer. Required also means not empty:
-  `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. An empty
-  value must still parse: that works for strings, `[]byte`, slices and maps, but not for numbers,
-  durations or most `UnmarshalText` types, so `PORT=` on a `*int` is an error, not `nil`.
-  A default does not help either: set but empty counts as set, so `PORT=` on an `int` with
-  `default:"8080"` is an error, not 8080. Unset the variable to get the default. For a slice
-  or map, a value of only spaces is as empty as `""`.
+  `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. See
+  [Empty values](#empty-values) for the details.
 - Unexported fields and fields tagged `env:"-"` are skipped.
 
 Runnable examples for every feature are in [examples](examples).
@@ -264,6 +260,22 @@ or a pointer it gives an empty slice or map. `sep:""` is an error.
 
 Collections inside collections (`[][]string`, `map[string][]int`) are not supported: the inner
 level would be split with the same separator. Use a type with `UnmarshalText` for the items instead.
+
+### Empty values
+
+- An empty value must still parse: that works for strings, `[]byte`, slices and maps, but not
+  for numbers, durations or most `UnmarshalText` types, so `PORT=` on a `*int` is an error, not
+  `nil`.
+- Set but empty counts as set, so a default does not apply: `PORT=` on an `int` with
+  `default:"8080"` is an error, not 8080. Unset the variable to get the default.
+- For a slice or map, a value of only spaces is as empty as `""`.
+
+### Whitespace
+
+Values from the real environment or a `Source` map are used as is, not trimmed. A string keeps a
+trailing newline, as from a secret created with `echo` instead of `echo -n`, and `" 8080"` is
+not a valid int. What is trimmed: slice and map items, and unquoted `.env` values. A
+`NAME_FILE` file loses only its trailing newlines.
 
 ## Custom parsers
 
