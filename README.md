@@ -391,8 +391,8 @@ type Config struct {
 | `S3.Bucket` | `APP_STORE_S3_BUCKET` |
 
 `noprefix:"true"` inside a variant drops all of them, as anywhere else. `Usage` lists the
-variables of every variant, each marked with the names that select it (`retry > fixed` for a
-variant inside a variant).
+variables of every variant, each marked with the variable and the names that select it
+(`APP_MODE=s3`, or `MODE=retry > BACKOFF=fixed` for a variant inside a variant).
 
 ### A variant with no settings
 
@@ -458,9 +458,9 @@ for _, v := range vars {
 
 Each `Var` has the names tried in order, the Go type (for a variant selector, `one of` its
 values), the default (`HasDefault` tells an empty default from none), whether it is required,
-and for variables inside a variant, the names that select it. A variable that several fields read
-the same way is listed once; when several variants need it, its label names them all
-(`s3 or gcs`). Read differently, such as with another default in each variant, it is listed once
+and for variables inside a variant, the variable and the names that select it (`STORAGE=s3`). A
+variable that several fields read the same way is listed once; when several variants need it,
+its label names them all (`STORAGE=s3 or STORAGE=gcs`). Read differently, such as with another default in each variant, it is listed once
 per variant. It takes the same options as `Load` but never reads the `Dotenv` file. Mistakes in
 the struct are returned as errors, as `Load` would report them. That includes a default that
 does not parse, fails `oneof` or `Validate`, or names no variant, so a `--help` run in CI catches

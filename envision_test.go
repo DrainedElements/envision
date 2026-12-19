@@ -731,7 +731,7 @@ func TestVariantNames(t *testing.T) {
 		Prod *struct{ N int } `variant:" prod, production,"`
 	}
 	vars, err := Usage[struct{ Mode messy }]()
-	if err != nil || vars[len(vars)-1].Variant != "prod,production" {
+	if err != nil || vars[len(vars)-1].Variant != "MODE=prod,production" {
 		t.Errorf("label: got %+v, %v", vars, err)
 	}
 }
@@ -832,14 +832,23 @@ func TestUsageSharedVariable(t *testing.T) {
 		return out
 	}
 	vars, err = Usage[struct{ Storage storage }]()
-	if want := []string{"STORAGE[]", "BUCKET[s3 or gcs]", "PROJECT[gcs]"}; err != nil || !slices.Equal(got(vars), want) {
+	if want := []string{"STORAGE[]", "BUCKET[STORAGE=s3 or STORAGE=gcs]", "PROJECT[STORAGE=gcs]"}; err != nil || !slices.Equal(got(vars), want) {
 		t.Errorf("variants: got %v, %v; want %v", got(vars), err, want)
+	}
+	// Two sets of the same type: each label names its own selecting variable.
+	vars, err = Usage[struct {
+		Primary storage
+		Backup  storage `prefix:"BACKUP"`
+	}]()
+	if want := []string{"PRIMARY[]", "BUCKET[PRIMARY=s3 or PRIMARY=gcs]", "PROJECT[PRIMARY=gcs]",
+		"BACKUP[]", "BACKUP_BUCKET[BACKUP=s3 or BACKUP=gcs]", "BACKUP_PROJECT[BACKUP=gcs]"}; err != nil || !slices.Equal(got(vars), want) {
+		t.Errorf("two sets: got %v, %v; want %v", got(vars), err, want)
 	}
 	vars, err = Usage[struct {
 		Storage storage
 		Bucket  string
 	}]()
-	if want := []string{"STORAGE[]", "BUCKET[]", "PROJECT[gcs]"}; err != nil || !slices.Equal(got(vars), want) {
+	if want := []string{"STORAGE[]", "BUCKET[]", "PROJECT[STORAGE=gcs]"}; err != nil || !slices.Equal(got(vars), want) {
 		t.Errorf("outside: got %v, %v; want %v", got(vars), err, want)
 	}
 }
@@ -1134,8 +1143,8 @@ func TestUsage(t *testing.T) {
 		{Names: []string{"APP_PASSWORD", "APP_PASSWORD_FILE", "APP_PASS", "APP_PASS_FILE"}, Type: "string", Required: true},
 		{Names: []string{"APP_TOKEN", "APP_API_TOKEN"}, Type: "*string"},
 		{Names: []string{"APP_STORAGE"}, Type: "one of s3, local, disk", Default: "local", HasDefault: true},
-		{Names: []string{"APP_S3_BUCKET"}, Type: "string", Required: true, Variant: "s3"},
-		{Names: []string{"APP_DIR"}, Type: "string", Default: "./data", HasDefault: true, Variant: "local,disk"},
+		{Names: []string{"APP_S3_BUCKET"}, Type: "string", Required: true, Variant: "APP_STORAGE=s3"},
+		{Names: []string{"APP_DIR"}, Type: "string", Default: "./data", HasDefault: true, Variant: "APP_STORAGE=local,disk"},
 		{Names: []string{"APP_N"}, Type: "int", Required: true},
 	}
 	if !reflect.DeepEqual(vars, want) {
@@ -1267,7 +1276,7 @@ func TestVariantDocs(t *testing.T) {
 		t.Errorf("nested: %+v %v", n, err)
 	}
 	nv, err := Usage[nested]()
-	if err != nil || nv[len(nv)-1].Names[0] != "FIXED_EVERY" || nv[len(nv)-1].Variant != "retry > fixed" {
+	if err != nil || nv[len(nv)-1].Names[0] != "FIXED_EVERY" || nv[len(nv)-1].Variant != "MODE=retry > BACKOFF=fixed" {
 		t.Errorf("nested usage: %+v %v", nv, err)
 	}
 

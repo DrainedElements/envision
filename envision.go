@@ -328,8 +328,9 @@ type Var struct {
 	Default    string   // the default value, if HasDefault
 	HasDefault bool
 	Required   bool // no default and not a pointer
-	// Variant is set inside a variant: the names that select it, "outer > inner" when nested,
-	// "a or b" when several variants need the variable; else "".
+	// Variant is set inside a variant: the variable and the names that select it, such as
+	// "STORAGE=s3", "MODE=retry > BACKOFF=fixed" when nested, "STORAGE=s3 or STORAGE=gcs" when
+	// several variants need the variable; else "".
 	Variant string
 }
 
@@ -807,7 +808,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		}
 		labels[i] = strings.Join(own, ",")
 	}
-	var key, raw string
+	var key, raw, selector string
 	check := true // Usage checks only a default
 	if l.vars != nil {
 		l.describe(f, outer, "one of "+strings.Join(options, ", "), false)
@@ -815,7 +816,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		var def string
 		def, check = f.Tag.Lookup("default")
 		keys, _ := l.keys(f, outer)
-		key, raw = keys[0]+" (default)", def
+		selector, key, raw = keys[0], keys[0]+" (default)", def
 	} else {
 		var ok bool
 		if key, raw, ok = l.lookup(f, v, outer); !ok {
@@ -834,16 +835,17 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		}
 	}
 	if l.vars != nil {
-		// Usage lists the variables of every variant, each marked with the names that select it.
+		// Usage lists the variables of every variant, each marked with the variable and the
+		// names that select it: two sets with the same names (Primary and Backup) stay apart.
 		outerVariant := l.variant
 		for i, names := range labels {
 			if names == "" {
 				continue // not a variant field
 			}
 			vf := t.Field(i)
-			l.variant = names
+			l.variant = selector + "=" + names
 			if outerVariant != "" {
-				l.variant = outerVariant + " > " + names // a nested variant needs the outer choice too
+				l.variant = outerVariant + " > " + l.variant // a nested variant needs the outer choice too
 			}
 			l.loadStruct(reflect.New(vf.Type.Elem()).Elem(), join(prefix, vf.Tag.Get("prefix")))
 		}
