@@ -244,8 +244,9 @@ func TestEmptyEnvNamesAreSkipped(t *testing.T) {
 		X string `env:"X," default:"x"`
 		Y string `env:",Y"`
 		Z string `env:" , " default:"z"` // all empty: falls back to the field name
+		S string `env:" - "`             // skipped, as spaces around names are trimmed
 	}](Prefix("APP"))
-	if err != nil || cfg.X != "x" || cfg.Y != "y" || cfg.Z != "z" {
+	if err != nil || cfg.X != "x" || cfg.Y != "y" || cfg.Z != "z" || cfg.S != "" {
 		t.Errorf("got %+v, %v", cfg, err)
 	}
 }
@@ -545,6 +546,10 @@ type embeddedVariants struct {
 	Prod *variantProd `variant:"prod"`
 }
 
+type textLevel struct{ v string }
+
+func (l *textLevel) UnmarshalText(b []byte) error { l.v = string(b); return nil }
+
 // Unexported embedded structs: a parse tag is an error, not a panic, and variant sets still load.
 func TestUnexportedEmbeddedEdgeCases(t *testing.T) {
 	t.Setenv("PARSED_BASE", "x")
@@ -553,6 +558,20 @@ func TestUnexportedEmbeddedEdgeCases(t *testing.T) {
 	}](Parser("p", func(s string) (parsedBase, error) { return parsedBase{s}, nil }))
 	if err == nil || !strings.Contains(err.Error(), "field parsedBase: parse cannot set an unexported embedded struct") {
 		t.Errorf("parse: got %v", err)
+	}
+
+	// An unexported value type that parses itself cannot be set, so it fails instead of staying zero.
+	_, err = Load[struct{ textLevel }](Source(map[string]string{"TEXT_LEVEL": "debug"}))
+	if err == nil || !strings.Contains(err.Error(), "field textLevel: unexported embedded type cannot be set") {
+		t.Errorf("text type: got %v", err)
+	}
+	if _, err := Usage[struct{ *textLevel }](); err == nil {
+		t.Error("text type pointer: no error from Usage")
+	}
+	if _, err := Load[struct {
+		textLevel `env:"-"`
+	}](); err != nil {
+		t.Errorf("text type skipped: %v", err)
 	}
 
 	t.Setenv("EMBEDDED_VARIANTS", "prod")

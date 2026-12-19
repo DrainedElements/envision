@@ -236,7 +236,9 @@ type Config struct {
 ```
 
 Embedded structs are loaded the same way, with no extra prefix unless tagged, even when their
-type is unexported.
+type is unexported. An embedded type that is one value (a type with `UnmarshalText`, or a plain
+`type port int`) must be exported, as Go does not let envision set an unexported one. Otherwise
+it is an error; tag it `env:"-"` to skip it.
 
 Nested structs must be values: a `*DB` field is an error, because a pointer cannot say which
 variables belong to it. Pointers to types with `UnmarshalText` or a `parse` tag are fine.
@@ -534,9 +536,9 @@ Errors from your own `Validate` methods are shown as they are, so keep values ou
 
 Setup mistakes are errors even when the variable is unset: an unsupported field type, an
 unregistered parser, an empty `sep`, `file` or `noprefix` set to anything but `"true"`, an
-empty `oneof` or one on a map or a parsed slice, a tag that would do nothing (such as `env` on
-a nested struct, `prefix` on a plain field, or `sep` on a field that is not a slice or map), or a
-mistake in a variant set.
+empty `oneof` or one on a map or a parsed slice, an unexported embedded type that is one value,
+a tag that would do nothing (such as `env` on a nested struct, `prefix` on a plain field, or
+`sep` on a field that is not a slice or map), or a mistake in a variant set.
 
 ## License
 

@@ -1,7 +1,6 @@
 // Package envision loads configuration from environment variables and .env files into Go
 // structs, using struct tags. Every problem is reported at once, and error messages never
-// include values, so secrets stay out of logs. The README has the full guide:
-// https://github.com/DrainedElements/envision
+// include values, so secrets stay out of logs.
 //
 //	type Config struct {
 //		Port    int           `env:"PORT,HTTP_PORT" default:"8080"`
@@ -14,9 +13,10 @@
 //
 //	cfg, err := envision.Load[Config](envision.Prefix("APP"), envision.Dotenv(".env"))
 //
-// [MustLoad] does the same but panics on error. The options are [Prefix], [Dotenv],
-// [Source], [RenameAll] and [Parser]. [Usage] lists every variable a struct reads, for help
-// text or a .env.example file.
+// A field without an env tag reads its name in SCREAMING_SNAKE_CASE (DatabaseURL reads
+// DATABASE_URL). A field without a default must be set and not empty, unless it is a pointer.
+// [MustLoad] panics instead of returning an error, and [Usage] lists every variable a struct
+// reads. The options are [Prefix], [Dotenv], [Source], [RenameAll] and [Parser].
 //
 // # Tags
 //
@@ -25,70 +25,16 @@
 //	sep      separator for slices and maps (default ",").
 //	prefix   on a nested struct, variant set or variant: prefix added to every variable inside it.
 //	noprefix "true" ignores all outer prefixes for this field.
-//	oneof    comma separated list of allowed values, matched exactly (case matters). On a
-//	         slice, each item is checked. Not on a map, a variant set or a slice with parse.
-//	parse    name of a function registered with [Parser]; it parses the value instead.
-//	variant  on a pointer-to-struct field: names that select it (see Variants).
-//	file     "true" also accepts NAME_FILE, a path to a file holding the value (see Values).
+//	oneof    comma separated list of allowed values, matched exactly (case matters).
+//	parse    name of a function registered with Parser; it parses the value instead.
+//	variant  on a pointer-to-struct field: names that select it.
+//	file     "true" also accepts NAME_FILE, a path to a file holding the value.
 //
-// # Names
+// Types implementing [encoding.TextUnmarshaler] parse themselves, and any field or struct with
+// a Validate() error method (see [Validator]) is checked after loading.
 //
-// A field without an env tag uses its name in SCREAMING_SNAKE_CASE: DatabaseURL reads
-// DATABASE_URL. Acronyms stay whole: OAuthToken reads OAUTH_TOKEN, IPv6Addr reads IPV6_ADDR.
-// [Prefix] puts a prefix in front of every name, and [RenameAll] writes every whole name in
-// another case: with RenameAll(KebabCase), Prefix("APP") and DatabaseURL the name is
-// app-database-url.
-//
-// # Values
-//
-// A field without a default must be set and not empty, unless it is a pointer, which stays
-// nil when unset; default:"" allows an empty value. A file:"true" field can instead read its
-// value from the file NAME_FILE names, as Docker and Kubernetes secrets are delivered; the
-// plain name wins, and trailing newlines are dropped. Values from the environment are used as
-// is, not trimmed: a string keeps a trailing newline, and " 8080" is not a valid int.
-//
-// Bools read what [strconv.ParseBool] accepts: 1, t, T, TRUE, true, True and the same forms
-// of false. Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and
-// []byte holds the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
-// [Parser] registers functions for anything else. Any field or struct with a Validate()
-// error method (see [Validator]) is checked after loading, and so is each item of a slice or
-// map.
-//
-// # Variants
-//
-// A struct whose fields carry variant tags is a choice between those fields; each field is a
-// pointer to a struct. The field holding it reads one variable (env and default work as
-// usual), and only the matching variant is loaded; the others stay nil. Matching ignores case,
-// and an unknown value is an error. A variant's variables get the holding field's prefix tag
-// and then the variant field's own. A Validate method on the set runs after the chosen variant
-// loaded. The README has a full walkthrough.
-//
-//	type Mode struct {
-//		Prod *ProdConfig `variant:"production,prod"`
-//		Dev  *DevConfig  `variant:"development,dev" prefix:"DEV"`
-//	}
-//	type Config struct {
-//		Mode Mode `env:"MODE" default:"dev"` // MODE=prod loads Prod, Dev stays nil
-//	}
-//
-// # Dotenv files
-//
-// [Dotenv] reads KEY=value lines, with "export", quotes and " #" comments. ${NAME} is not
-// expanded, so outside single quotes it is an error, and so is a backslash inside double
-// quotes, as escapes are not read either. Real environment variables always win over the
-// file, for fallback names too.
-//
-// # Errors
-//
-// [Load] reports every problem at once, joined with [errors.Join]; a mistake in the options is
-// reported alone, before any variable is read. Messages name the variable but never include
-// its value, since it may be a secret; a bad slice or map item is named by its position,
-// counted from 1. Errors from UnmarshalText methods and [Parser]
-// functions are shown only as "invalid <type>"; the original stays in the chain, so
-// [errors.As] still finds it:
-//
-//	var parseErr *time.ParseError
-//	if errors.As(err, &parseErr) { ... }
+// The README is the full guide: supported types, empty values, .env syntax, secrets from
+// files, variants and error messages. https://github.com/DrainedElements/envision
 package envision
 
 import (
@@ -286,7 +232,7 @@ type loader struct {
 }
 
 // Load fills a T from the environment and returns it. T must be a struct; its fields are
-// read as the package doc describes (tags, names, values, variants).
+// read as the package doc and the README describe (tags, names, values, variants).
 //
 // A field without a default must be set and not empty, unless it is a pointer. Load returns
 // every problem at once, joined with errors.Join, and the zero T if there is any; messages
@@ -386,7 +332,15 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		// A *Struct would be looked up as one variable and silently stay nil, so it is an error below.
 		// Embedded, it is not skipped even when its type is unexported, or its fields would never load.
 		structPtr := f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct && !f.Type.Implements(textUnmarshaler)
-		if (!f.IsExported() && !embedded && !(f.Anonymous && structPtr)) || f.Tag.Get("env") == "-" {
+		if skipped(f) {
+			continue
+		}
+		if f.Anonymous && !f.IsExported() && !embedded && !structPtr && supported(f.Type) {
+			// A value type such as `level` with UnmarshalText: reflect cannot set it, so it would never load.
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: unexported embedded type cannot be set, export it or tag it env:\"-\"", f.Name))
+			continue
+		}
+		if !f.IsExported() && !embedded && !(f.Anonymous && structPtr) {
 			continue
 		}
 		if l.notTrue(f, "noprefix", "file") {
@@ -433,6 +387,9 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 		}
 	}
 }
+
+// skipped reports a field tagged env:"-"; spaces around the dash are allowed, as around names.
+func skipped(f reflect.StructField) bool { return strings.TrimSpace(f.Tag.Get("env")) == "-" }
 
 // noEffect reports each of tags set on f, as it would do nothing on what; it returns true if any was.
 func (l *loader) noEffect(f reflect.StructField, what string, tags ...string) bool {
@@ -785,7 +742,7 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		vf := t.Field(i)
 		names, isVariant := vf.Tag.Lookup("variant")
 		// Skipped as everywhere else; an embedded struct is not, since elsewhere it would load.
-		if !isVariant && ((!vf.IsExported() && !vf.Anonymous) || vf.Tag.Get("env") == "-") {
+		if !isVariant && ((!vf.IsExported() && !vf.Anonymous) || skipped(vf)) {
 			continue
 		}
 		if !isVariant {
