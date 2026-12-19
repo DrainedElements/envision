@@ -13,7 +13,7 @@ The comment at the top of each `main.go` lists the variables it reads and comman
 |---|---|
 | [basic](basic) | Defaults, fallback names (`PORT,HTTP_PORT`), optional pointer fields, `time.Duration` |
 | [nested](nested) | `Prefix("APP")`, nested structs with `prefix`, an unexported embedded struct, `noprefix` for shared variables |
-| [dotenv](dotenv) | Loading `example.env`, real environment winning over the file, quotes and comments. Run from its folder |
+| [dotenv](dotenv) | Loading `example.env`: the real environment winning, empty values, defaults, the file staying out of `os.Getenv`, quotes and comments. Run from its folder |
 | [collections](collections) | Slices and maps, the default `,` separator and a custom `;` |
 | [validation](validation) | `Validate()` on a field type and on the whole struct, `oneof` |
 | [custom-parser](custom-parser) | `envision.Parser` for plain seconds, a `url.URL` value and an optional `*url.URL` |

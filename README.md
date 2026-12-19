@@ -92,6 +92,16 @@ used exactly as written.
 
 Real environment variables win; the file only fills gaps. A missing file is an error.
 
+| Variable is… | Value used |
+|---|---|
+| in the real environment and the file | the real environment's |
+| only in the file | the file's |
+| in neither | the `default` tag; without one, a required field fails |
+| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value |
+
+The file is only read by envision. It is not added to the process environment, so
+`os.Getenv` and child processes do not see its values.
+
 ```sh
 # comments and blank lines are skipped
 export HOST=localhost       # "export " is allowed; " #" starts a comment
