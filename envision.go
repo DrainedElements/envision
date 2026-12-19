@@ -78,10 +78,11 @@
 //
 // # Errors
 //
-// [Load] reports every problem at once, joined with [errors.Join]. Messages name the
-// variable but never include its value, since it may be a secret. Errors from UnmarshalText
-// methods and [Parser] functions are shown only as "invalid <type>"; the original stays in
-// the chain, so [errors.As] still finds it:
+// [Load] reports every problem at once, joined with [errors.Join]; a mistake in the options is
+// reported alone, before any variable is read. Messages name the variable but never include
+// its value, since it may be a secret. Errors from UnmarshalText methods and [Parser]
+// functions are shown only as "invalid <type>"; the original stays in the chain, so
+// [errors.As] still finds it:
 //
 //	var parseErr *time.ParseError
 //	if errors.As(err, &parseErr) { ... }
@@ -107,27 +108,48 @@ type Validator interface {
 	Validate() error
 }
 
-// Option configures [Load] and [Usage].
+// Option configures [Load] and [Usage]. Each option may be given once; [Parser] once per name.
 type Option func(*loader)
+
+// once reports an option given a second time, as the later one would silently replace the first.
+func (l *loader) once(name string) {
+	if l.given == nil {
+		l.given = map[string]bool{}
+	}
+	if l.given[name] {
+		l.errs = append(l.errs, fmt.Errorf("envision: option %s is given twice", name))
+	}
+	l.given[name] = true
+}
 
 // Prefix is put in front of every variable name, joined with "_". A trailing "_" in p is
 // ignored, so Prefix("APP_") reads APP_PORT, not APP__PORT.
-func Prefix(p string) Option { return func(l *loader) { l.prefix = p } }
+func Prefix(p string) Option { return func(l *loader) { l.once("Prefix"); l.prefix = p } }
 
-// Dotenv reads a .env file. Real environment variables win over its values. A missing file
-// is an error for [Load]; [Usage] ignores this option.
-func Dotenv(path string) Option { return func(l *loader) { l.dotenv = path } }
+// Dotenv reads a .env file. Real environment variables win over its values. An empty path
+// is an error, and so is a missing file for [Load]; [Usage] does not read the file.
+func Dotenv(path string) Option {
+	return func(l *loader) {
+		l.once("Dotenv")
+		if path == "" {
+			// Dotenv(os.Getenv("ENV_FILE")) with ENV_FILE unset would otherwise load no file, silently.
+			l.errs = append(l.errs, errors.New("envision: Dotenv path is empty"))
+		}
+		l.dotenv = path
+	}
+}
 
 // Source reads variables from env instead of the process environment, for example in tests.
 // A [Dotenv] file still fills in names that env lacks.
 func Source(env map[string]string) Option {
 	return func(l *loader) {
+		l.once("Source")
 		l.getenv = func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	}
 }
 
 // RenameAll writes every variable name in the given case.
-func RenameAll(c Case) Option { return func(l *loader) { l.rename = c } }
+func RenameAll(c Case) Option { return func(l *loader) { l.once("RenameAll"); l.rename = c } }
 
 // Case joins the words of a variable name: Prefix("APP") with the field DatabaseURL gives
 // [APP DATABASE URL]. Words keep the case they had: derived names are upper case, names from
@@ -245,7 +267,8 @@ type loader struct {
 	dotenv  string
 	file    map[string]string
 	errs    []error
-	sets    []reflect.Type // variant sets being loaded, outermost first
+	given   map[string]bool // options already applied, by name
+	sets    []reflect.Type  // variant sets being loaded, outermost first
 }
 
 // Load fills a T from the environment and returns it. T must be a struct; its fields are
@@ -253,10 +276,14 @@ type loader struct {
 //
 // A field without a default must be set and not empty, unless it is a pointer. Load returns
 // every problem at once, joined with errors.Join, and the zero T if there is any; messages
-// never include values. With [Dotenv], real environment variables win over the file.
+// never include values. A mistake in the options is reported alone, before any variable is
+// read. With [Dotenv], real environment variables win over the file.
 func Load[T any](opts ...Option) (T, error) {
 	var t, zero T
 	l := newLoader(opts)
+	if err := errors.Join(l.errs...); err != nil {
+		return zero, err
+	}
 	if l.dotenv != "" {
 		f, err := readDotenv(l.dotenv)
 		if err != nil {
@@ -270,6 +297,8 @@ func Load[T any](opts ...Option) (T, error) {
 	return t, nil
 }
 
+// newLoader applies opts. A wrong option leaves errors in l.errs; callers stop there, as
+// loading with the option that won would add a "not set" error for every field.
 func newLoader(opts []Option) *loader {
 	l := &loader{getenv: os.LookupEnv}
 	for _, o := range opts {
@@ -302,13 +331,16 @@ type Var struct {
 }
 
 // Usage lists every variable a T reads, without reading any, for help text or a .env.example
-// file. It accepts the same options as [Load]; Dotenv is ignored. Variables of every variant
-// are listed, marked with the variant that needs them. Mistakes in the struct, bad defaults
-// included, are returned as errors, as Load would report them.
+// file. It accepts the same options as [Load] but never reads the [Dotenv] file. Variables of
+// every variant are listed, marked with the variant that needs them. Mistakes in the struct,
+// bad defaults included, are returned as errors, as Load would report them.
 func Usage[T any](opts ...Option) ([]Var, error) {
 	var t T
 	vars := []Var{}
 	l := newLoader(opts)
+	if err := errors.Join(l.errs...); err != nil {
+		return nil, err
+	}
 	l.vars = &vars
 	if err := l.run(reflect.ValueOf(&t).Elem()); err != nil {
 		return nil, err

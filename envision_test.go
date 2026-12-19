@@ -1356,6 +1356,30 @@ func TestParserRegisteredTwice(t *testing.T) {
 	}
 }
 
+// A repeated option would silently replace the first, and an empty Dotenv path would load no file.
+func TestOptionMistakes(t *testing.T) {
+	env := map[string]string{"X": "x"}
+	for _, tc := range []struct {
+		opts []Option
+		want string
+	}{
+		{[]Option{Prefix("A"), Prefix("B")}, "option Prefix is given twice"},
+		{[]Option{Dotenv("a.env"), Dotenv("b.env")}, "option Dotenv is given twice"},
+		{[]Option{Source(env), Source(env)}, "option Source is given twice"},
+		{[]Option{RenameAll(KebabCase), RenameAll(SnakeCase)}, "option RenameAll is given twice"},
+		{[]Option{Dotenv("")}, "Dotenv path is empty"},
+	} {
+		// Only the option error: a field loaded with the wrong option would add noise such as "B_X is not set".
+		if _, err := Load[struct{ X string }](tc.opts...); err == nil || !strings.Contains(err.Error(), tc.want) ||
+			strings.Contains(err.Error(), "not set") {
+			t.Errorf("want only %q, got %v", tc.want, err)
+		}
+		if _, err := Usage[struct{ X string }](tc.opts...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Usage: want %q, got %v", tc.want, err)
+		}
+	}
+}
+
 // A map with nothing to validate is not copied, so a Parser's own map is the one loaded.
 func TestParserMapKept(t *testing.T) {
 	shared := map[string]int{"a": 1}

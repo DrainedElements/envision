@@ -109,6 +109,9 @@ cfg, err := envision.Load[Config](
 )
 ```
 
+Each option may be given once; a second `Prefix`, `Dotenv`, `Source` or `RenameAll` is an error
+instead of silently replacing the first. `Parser` may be given once per name.
+
 ### Prefix
 
 Joined to every name with `_`. Nested `prefix` tags add to it: `Prefix("APP")` plus `prefix:"DB"`
@@ -136,7 +139,8 @@ upper case, names from an `env` tag stay as written (`env:"MyTag"` gives `[My Ta
 
 ### Dotenv
 
-Real environment variables win; the file only fills gaps. A missing file is an error.
+Real environment variables win; the file only fills gaps. An empty path or a missing file is an
+error. Only one file is read: `Dotenv` given twice is an error, not a second file.
 
 | Variable is… | Value used |
 |---|---|
@@ -456,10 +460,10 @@ values), the default (`HasDefault` tells an empty default from none), whether it
 and for variables inside a variant, the names that select it. A variable that several fields read
 the same way is listed once; when several variants need it, its label names them all
 (`s3 or gcs`). Read differently, such as with another default in each variant, it is listed once
-per variant. It takes the same options as `Load`; `Dotenv` is ignored. Mistakes in the struct
-are returned as errors, as `Load` would report them. That includes a default that does not
-parse, fails `oneof` or `Validate`, or names no variant, so a `--help` run in CI catches it
-before a machine with the variable unset does.
+per variant. It takes the same options as `Load` but never reads the `Dotenv` file. Mistakes in
+the struct are returned as errors, as `Load` would report them. That includes a default that
+does not parse, fails `oneof` or `Validate`, or names no variant, so a `--help` run in CI catches
+it before a machine with the variable unset does.
 
 ## Errors
 
@@ -472,6 +476,8 @@ envision: DB_HOST is not set
 envision: DB_USER is empty
 envision: MODE: value is not one of dev,prod
 ```
+
+A mistake in the options, such as one given twice, is reported alone, before any variable is read.
 
 Errors name the variable and the problem, never the value, since variables often hold secrets.
 Many parsers quote their input, the standard library's included (`netip`, `time`, `slog`), so an
