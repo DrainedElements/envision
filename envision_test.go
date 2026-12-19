@@ -593,6 +593,35 @@ func TestVariantStrayComma(t *testing.T) {
 	}
 }
 
+// A variant tag whose names are all empty can never be chosen, so it is an error. Usage labels
+// variants with the cleaned names, not the raw tag.
+func TestVariantNames(t *testing.T) {
+	type noNames struct {
+		Prod *prodConfig `variant:"prod"`
+		Dev  *prodConfig `variant:" , "`
+	}
+	if _, err := Load[struct{ Mode noNames }](Source(map[string]string{"MODE": "prod"})); err == nil || !strings.Contains(err.Error(), "Dev: variant has no names") {
+		t.Errorf("no names: got %v", err)
+	}
+	type messy struct {
+		Prod *struct{ N int } `variant:" prod, production,"`
+	}
+	vars, err := Usage[struct{ Mode messy }]()
+	if err != nil || vars[len(vars)-1].Variant != "prod,production" {
+		t.Errorf("label: got %+v, %v", vars, err)
+	}
+}
+
+// The exported cases accept an empty word instead of panicking.
+func TestCaseEmptyWord(t *testing.T) {
+	if got := PascalCase([]string{"a", ""}); got != "A" {
+		t.Errorf("PascalCase: got %q", got)
+	}
+	if got := CamelCase([]string{"", "b"}); got != "b" {
+		t.Errorf("CamelCase: got %q", got)
+	}
+}
+
 func TestEmptySep(t *testing.T) {
 	_, err := Load[struct {
 		H []string `sep:""`

@@ -136,6 +136,9 @@ func joinCase(sep string, word func(string) string) Case {
 }
 
 func title(w string) string {
+	if w == "" {
+		return w
+	}
 	r := []rune(strings.ToLower(w))
 	r[0] = unicode.ToUpper(r[0])
 	return string(r)
@@ -323,14 +326,7 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 			continue
 		}
 		if f.Type.Kind() == reflect.Struct && !reflect.PointerTo(f.Type).Implements(textUnmarshaler) {
-			ignored := false
-			for _, tag := range []string{"env", "default", "oneof", "sep", "file"} {
-				if _, ok := f.Tag.Lookup(tag); ok {
-					ignored = true
-					l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on a nested struct, use prefix", f.Name, tag))
-				}
-			}
-			if !ignored {
+			if !l.noEffect(f, "a nested struct, use prefix", "env", "default", "oneof", "sep", "file") {
 				l.loadStruct(fv, join(pre, f.Tag.Get("prefix")))
 			}
 			continue
@@ -349,6 +345,18 @@ func (l *loader) loadStruct(v reflect.Value, prefix string) {
 			l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", t, err))
 		}
 	}
+}
+
+// noEffect reports each of tags set on f, as it would do nothing on what; it returns true if any was.
+func (l *loader) noEffect(f reflect.StructField, what string, tags ...string) bool {
+	found := false
+	for _, tag := range tags {
+		if _, ok := f.Tag.Lookup(tag); ok {
+			found = true
+			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on %s", f.Name, tag, what))
+		}
+	}
+	return found
 }
 
 // keys returns the variable names of f, in order, and for a file:"true" field the matching
@@ -548,21 +556,15 @@ func isVariantSet(t reflect.Type) bool {
 
 // loadVariant reads the selecting variable for f and loads only the matching variant field of v.
 func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix string) {
-	ignored := false
-	for _, tag := range []string{"oneof", "sep"} {
-		if _, ok := f.Tag.Lookup(tag); ok {
-			ignored = true
-			l.errs = append(l.errs, fmt.Errorf("envision: field %s: tag %q has no effect on a variant set", f.Name, tag))
-		}
-	}
-	if ignored {
+	if l.noEffect(f, "a variant set", "oneof", "sep") {
 		return
 	}
 	outer := prefix
 	prefix = join(prefix, f.Tag.Get("prefix"))
 	t := v.Type()
 	var options []string
-	var fields []int // fields[i] is the variant field options[i] selects
+	var fields []int                       // fields[i] is the variant field options[i] selects
+	labels := make([]string, t.NumField()) // labels[i]: the names that select field i, for Usage
 	// Check every variant field before reading the selector, so a bad one fails even when it is
 	// unset, and whichever value is chosen.
 	for i := range t.NumField() {
@@ -589,10 +591,12 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		if names == "" {
 			names = vf.Name
 		}
+		var own []string
 		for _, n := range strings.Split(names, ",") {
 			if n = strings.TrimSpace(n); n == "" {
 				continue // a stray comma, as in env tags; no value could select it
 			}
+			own = append(own, n)
 			if slices.ContainsFunc(options, func(o string) bool { return strings.EqualFold(o, n) }) {
 				// The first match wins, so a second variant with this name could never be chosen.
 				l.errs = append(l.errs, fmt.Errorf("envision: %s: variant name %q is used twice", t, n))
@@ -601,20 +605,22 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 			options = append(options, n)
 			fields = append(fields, i)
 		}
+		if own == nil {
+			// variant:" , " leaves no name, so no value could ever select it.
+			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant has no names", t, vf.Name))
+			return
+		}
+		labels[i] = strings.Join(own, ",")
 	}
 	if l.vars != nil {
 		l.describe(f, outer, "one of "+strings.Join(options, ", "), false)
 		// Usage lists the variables of every variant, each marked with the names that select it.
 		outerVariant := l.variant
-		for i := range t.NumField() {
-			vf := t.Field(i)
-			names, ok := vf.Tag.Lookup("variant")
-			if !ok {
-				continue
-			}
+		for i, names := range labels {
 			if names == "" {
-				names = vf.Name
+				continue // not a variant field
 			}
+			vf := t.Field(i)
 			l.variant = names
 			if outerVariant != "" {
 				l.variant = outerVariant + " > " + names // a nested variant needs the outer choice too
