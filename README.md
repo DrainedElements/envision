@@ -284,28 +284,116 @@ A struct's `Validate` only runs when all its fields loaded, so it never sees hal
 
 ## Variants
 
-Pick one of several configs with a single variable, like a Rust enum. Only the matching variant
-is loaded; the others stay `nil`.
+A variant set picks one of several configs with a single variable, like a Rust enum. Use it when
+each choice needs different settings: local storage needs a directory, S3 a bucket and region.
 
 ```go
-type Mode struct {
-    Prod *ProdConfig `variant:"production,prod"`
-    Dev  *DevConfig  `variant:"development,dev" prefix:"DEV"`
+type Local struct {
+    Dir string `default:"./data"`
+}
+
+type S3 struct {
+    Bucket string
+    Region string `default:"eu-north-1"`
+}
+
+// Storage is a variant set: each field is one choice.
+type Storage struct {
+    Local *Local `variant:"local,disk"`      // STORAGE=local or STORAGE=disk
+    S3    *S3    `variant:"s3" prefix:"S3"`   // STORAGE=s3
 }
 
 type Config struct {
-    Mode Mode `env:"MODE" default:"dev"`
+    Storage Storage `default:"local"` // the selecting variable: STORAGE
 }
-
-// MODE=prod   → cfg.Mode.Prod is loaded, cfg.Mode.Dev is nil
-// MODE unset  → default "dev": cfg.Mode.Dev is loaded from DEV_* variables
-// MODE=typo   → error listing the valid choices
 ```
 
-- Any struct with a `variant` tag is a variant set. Each variant field must be a pointer to a struct.
-- Matching ignores case. An empty `variant:""` matches the field name.
-- The selecting field takes `env`, `default` and `prefix` like any other. Without a default it is required.
-- A variant set only works as a field: `Load[Mode]()` is an error, as there is no variable to select with.
+`STORAGE` picks the variant. Only that variant's variables are read; the others are not looked at,
+and their fields stay `nil`:
+
+| Environment | Result |
+|---|---|
+| (nothing set) | default `local`: `Storage.Local.Dir` is `./data`, `Storage.S3` is `nil` |
+| `STORAGE=s3 S3_BUCKET=uploads` | `Storage.S3` is `{uploads eu-north-1}`, `Storage.Local` is `nil` |
+| `STORAGE=S3` | the same: matching ignores case |
+| `STORAGE=s3` | error: `S3_BUCKET is not set` |
+| `STORAGE=nfs` | error: `STORAGE: value matches no variant of local, disk, s3` |
+
+Find the chosen variant by checking which field is not `nil`:
+
+```go
+switch s := cfg.Storage; {
+case s.Local != nil:
+    useDisk(s.Local.Dir)
+case s.S3 != nil:
+    useS3(s.S3.Bucket, s.S3.Region)
+}
+```
+
+### The selecting variable
+
+The field holding the variant set is read like any other field: its name gives the variable
+(`Storage` reads `STORAGE`), `env` renames it, `default` picks a variant when it is unset, and
+without a default it is required. `Prefix` and outer `prefix` tags apply to it as usual.
+
+### Variable names inside a variant
+
+A variant's variables get, in order: the outer prefixes, the selecting field's `prefix` tag, and
+the variant field's own `prefix` tag. The selecting field's `prefix` tag is not added to the
+selecting variable itself. With `Prefix("APP")`:
+
+```go
+type Config struct {
+    Storage Storage `env:"MODE" prefix:"STORE"`
+}
+```
+
+| Variable | Reads |
+|---|---|
+| the selector | `APP_MODE` |
+| `Local.Dir` | `APP_STORE_DIR` |
+| `S3.Bucket` | `APP_STORE_S3_BUCKET` |
+
+`noprefix:"true"` inside a variant drops all of them, as anywhere else. `Usage` lists the
+variables of every variant, each marked with the names that select it.
+
+### A variant with no settings
+
+A choice that needs no variables, such as turning a feature off, is a pointer to an empty struct:
+
+```go
+type Cache struct {
+    Redis *Redis    `variant:"redis" prefix:"REDIS"`
+    Off   *struct{} `variant:"off,none"` // CACHE=off: Cache.Off is set, nothing else is read
+}
+```
+
+### Validating a variant set
+
+A `Validate` method on a variant's struct checks that variant. A `Validate` method on the variant
+set runs after the chosen variant loaded, for rules that look at the choice itself:
+
+```go
+func (s Storage) Validate() error {
+    if s.S3 != nil && strings.HasPrefix(s.S3.Bucket, "tmp-") {
+        return errors.New("S3_BUCKET must not be a temporary bucket")
+    }
+    return nil
+}
+```
+
+### Rules
+
+- Any struct with a `variant` tag on a field is a variant set. Every variant field must be a
+  pointer to a struct. A field that is not is an error, whichever variant is chosen.
+- `variant:"a,b"` lists the values that select it; an empty `variant:""` uses the field name.
+- A variant set must be a value field. `*Storage` is an error, and so is `Load[Storage]()`,
+  as there is no variable to select with.
+- An unknown value is an error. The default applies only when the variable is unset, and a
+  value set to empty is an error (`STORAGE is empty`).
+- Variants can hold variant sets of their own.
+
+Runnable: [examples/variants](examples/variants).
 
 ## Listing variables
 

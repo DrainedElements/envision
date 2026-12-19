@@ -52,9 +52,12 @@
 //
 // # Variants
 //
-// A struct whose fields carry variant tags is a choice between those fields. The field
-// holding it reads one variable (env and default work as usual), and only the matching
-// variant is loaded; the others stay nil. Matching ignores case.
+// A struct whose fields carry variant tags is a choice between those fields; each field is a
+// pointer to a struct. The field holding it reads one variable (env and default work as
+// usual), and only the matching variant is loaded; the others stay nil. Matching ignores case,
+// and an unknown value is an error. A variant's variables get the holding field's prefix tag
+// and then the variant field's own. A Validate method on the set runs after the chosen variant
+// loaded. The README has a full walkthrough.
 //
 //	type Mode struct {
 //		Prod *ProdConfig `variant:"production,prod"`
@@ -534,6 +537,10 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 	if l.vars == nil {
 		var ok bool
 		if key, raw, ok = l.lookup(f, v, prefix); !ok {
+			return
+		}
+		if raw == "" { // even with a default: no variant can be named ""
+			l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
 			return
 		}
 	}

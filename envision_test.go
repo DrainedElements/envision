@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -136,45 +137,6 @@ func TestScreamingSnake(t *testing.T) {
 type prodConfig struct{ URL string }
 type devConfig struct {
 	Debug bool `default:"true"`
-}
-
-type mode struct {
-	Prod *prodConfig `variant:"production,prod"`
-	Dev  *devConfig  `variant:"development,dev" prefix:"DEV"`
-}
-
-type withMode struct {
-	Mode mode `env:"MODE" default:"dev"`
-}
-
-func TestVariant(t *testing.T) {
-	t.Setenv("MODE", "PROD") // matching ignores case
-	t.Setenv("URL", "https://x")
-	cfg, err := Load[withMode]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Mode.Prod == nil || cfg.Mode.Prod.URL != "https://x" || cfg.Mode.Dev != nil {
-		t.Errorf("got %+v", cfg.Mode)
-	}
-
-	os.Unsetenv("MODE") // default selects dev, and dev's prefix applies
-	t.Setenv("DEV_DEBUG", "false")
-	cfg, err = Load[withMode]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Mode.Dev == nil || cfg.Mode.Dev.Debug || cfg.Mode.Prod != nil {
-		t.Errorf("got %+v", cfg.Mode)
-	}
-
-	t.Setenv("MODE", "staging")
-	if _, err := Load[withMode](); err == nil || !strings.Contains(err.Error(), "matches no variant of production, prod, development, dev") {
-		t.Errorf("got %v", err)
-	}
-	if _, err := Load[mode](); err == nil {
-		t.Error("loading a variant set directly should fail")
-	}
 }
 
 func TestRenameAll(t *testing.T) {
@@ -344,7 +306,7 @@ func TestErrorsDoNotLeakValues(t *testing.T) {
 			}]()
 			return err
 		}},
-		{"variant", func() error { _, err := Load[struct{ V mode }](); return err }},
+		{"variant", func() error { _, err := Load[struct{ V docStorage }](); return err }},
 		{"netip.Addr", func() error { _, err := Load[struct{ V netip.Addr }](); return err }},
 		{"time.Time", func() error { _, err := Load[struct{ V time.Time }](); return err }},
 		{"slog.Level", func() error { _, err := Load[struct{ V slog.Level }](); return err }},
@@ -815,5 +777,99 @@ func TestLookupMessages(t *testing.T) {
 	t.Setenv("STORAGE", "")
 	if _, err := Load[cfg](); err == nil || err.Error() != "envision: STORAGE is empty" {
 		t.Fatalf("empty selector: %v", err)
+	}
+}
+
+// The README's variant walkthrough, claim by claim.
+type docLocal struct {
+	Dir  string `default:"./data"`
+	Sync bool   `default:"true"`
+}
+type docS3 struct {
+	Bucket string
+	Region string `default:"eu-north-1"`
+	Key    string `noprefix:"true" default:"k"`
+}
+type docStorage struct {
+	Local *docLocal `variant:"local,disk"`
+	S3    *docS3    `variant:"s3" prefix:"S3"`
+	Off   *struct{} `variant:""` // an empty tag uses the field name
+}
+
+func (s docStorage) Validate() error {
+	if s.S3 != nil && strings.HasPrefix(s.S3.Bucket, "tmp-") {
+		return errors.New("S3_BUCKET must not be a temporary bucket")
+	}
+	return nil
+}
+
+type docRetry struct {
+	Backoff struct {
+		Exp   *struct{ N int }     `variant:"exp"`
+		Fixed *struct{ Every int } `variant:"fixed" prefix:"FIXED"`
+	} `default:"exp"`
+}
+
+func TestVariantDocs(t *testing.T) {
+	type cfg struct {
+		Storage docStorage `default:"local"`
+	}
+	load := func(env map[string]string) (cfg, string) {
+		c, err := Load[cfg](Source(env))
+		if err != nil {
+			return c, err.Error()
+		}
+		return c, ""
+	}
+	if c, err := load(nil); err != "" || c.Storage.Local.Dir != "./data" || !c.Storage.Local.Sync || c.Storage.S3 != nil {
+		t.Errorf("default: %+v %s", c, err)
+	}
+	if c, err := load(map[string]string{"STORAGE": "S3", "S3_BUCKET": "uploads"}); err != "" || c.Storage.S3.Region != "eu-north-1" || c.Storage.Local != nil {
+		t.Errorf("s3: %+v %s", c, err)
+	}
+	if c, err := load(map[string]string{"STORAGE": "off"}); err != "" || c.Storage.Off == nil {
+		t.Errorf("off: %+v %s", c, err)
+	}
+	for env, want := range map[string]string{
+		"s3":  "envision: S3_BUCKET is not set",
+		"nfs": "envision: STORAGE: value matches no variant of local, disk, s3, Off",
+		"":    "envision: STORAGE is empty",
+	} {
+		if _, err := load(map[string]string{"STORAGE": env}); err != want {
+			t.Errorf("STORAGE=%q: got %q, want %q", env, err, want)
+		}
+	}
+	if _, err := load(map[string]string{"STORAGE": "s3", "S3_BUCKET": "tmp-1"}); err != "envision: STORAGE: S3_BUCKET must not be a temporary bucket" {
+		t.Errorf("set Validate: %s", err)
+	}
+	if _, err := Load[docStorage](); err == nil || !strings.Contains(err.Error(), "must be a field") {
+		t.Errorf("loading a variant set directly: %v", err)
+	}
+
+	// Names: outer prefix, then the holding field's prefix tag (not on the selector), then the variant's.
+	type named struct {
+		Storage docStorage `env:"MODE" prefix:"STORE"`
+	}
+	vars, err := Usage[named](Prefix("APP"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, v := range vars {
+		got = append(got, v.Names[0])
+	}
+	if want := []string{"APP_MODE", "APP_STORE_DIR", "APP_STORE_SYNC", "APP_STORE_S3_BUCKET", "APP_STORE_S3_REGION", "KEY"}; !slices.Equal(got, want) {
+		t.Errorf("names: got %v, want %v", got, want)
+	}
+
+	// A variant holding a variant set of its own.
+	type nested struct {
+		Mode struct {
+			Retry *docRetry `variant:"retry"`
+		} `default:"retry"`
+	}
+	n, err := Load[nested](Source(map[string]string{"BACKOFF": "fixed", "FIXED_EVERY": "5"}))
+	if err != nil || n.Mode.Retry.Backoff.Fixed == nil || n.Mode.Retry.Backoff.Fixed.Every != 5 {
+		t.Errorf("nested: %+v %v", n, err)
 	}
 }
