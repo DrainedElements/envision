@@ -99,6 +99,9 @@ Real environment variables win; the file only fills gaps. A missing file is an e
 | in neither | the `default` tag; without one, a required field fails |
 | set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value |
 
+With fallback names (`env:"PORT,HTTP_PORT"`), every name is tried in the real environment before
+any name in the file: `HTTP_PORT` set on the machine beats `PORT` in the file.
+
 The file is only read by envision. It is not added to the process environment, so
 `os.Getenv` and child processes do not see its values.
 

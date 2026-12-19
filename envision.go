@@ -200,14 +200,6 @@ func MustLoad[T any](opts ...Option) T {
 	return t
 }
 
-func (l *loader) lookup(key string) (string, bool) {
-	if v, ok := os.LookupEnv(key); ok {
-		return v, true
-	}
-	v, ok := l.file[key]
-	return v, ok
-}
-
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
 func (l *loader) loadStruct(v reflect.Value, prefix string) {
@@ -287,8 +279,15 @@ func (l *loader) lookupField(f reflect.StructField, prefix string) (key, raw str
 			keys[i] = l.rename(splitWords(keys[i]))
 		}
 	}
+	// Every name in the real environment before any name in the .env file, so a variable set on
+	// the machine always beats the file, whatever the order of fallback names.
 	for _, k := range keys {
-		if raw, ok = l.lookup(k); ok {
+		if raw, ok = os.LookupEnv(k); ok {
+			return k, raw, keys, true
+		}
+	}
+	for _, k := range keys {
+		if raw, ok = l.file[k]; ok {
 			return k, raw, keys, true
 		}
 	}

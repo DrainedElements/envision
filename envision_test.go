@@ -472,3 +472,16 @@ func TestNumErrorStaysInChain(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// Any name in the real environment beats every name in the .env file, whatever the name order.
+func TestRealEnvBeatsDotenvForFallbackNames(t *testing.T) {
+	path := writeFile(t, "PORT=1111\nHOST=file-host\n")
+	t.Setenv("HTTP_PORT", "2222") // second name, but in the real environment
+	cfg, err := Load[struct {
+		Port int    `env:"PORT,HTTP_PORT"`
+		Host string `env:"HOST,HOSTNAME"` // only in the file: the file still fills the gap
+	}](Dotenv(path))
+	if err != nil || cfg.Port != 2222 || cfg.Host != "file-host" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
