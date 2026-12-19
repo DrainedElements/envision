@@ -9,7 +9,7 @@ import (
 
 // readDotenv parses KEY=value lines. Blank lines and # comments are skipped, "export" is
 // allowed, a quoted value ends at its closing quote (a missing one, or text after it other than a
-// comment, is an error), and an unquoted value ends at " #".
+// comment, is an error), and an unquoted value ends at " #". A key set twice is an error.
 // shortcut: no escapes or multi-line values; add them if a real .env needs them.
 func readDotenv(path string) (map[string]string, error) {
 	f, err := os.Open(path)
@@ -19,6 +19,7 @@ func readDotenv(path string) (map[string]string, error) {
 	defer f.Close()
 
 	vals := map[string]string{}
+	lines := map[string]int{} // the line each key was set on
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20) // the default 64 KiB is too small for a long key or certificate on one line
 	for n := 1; sc.Scan(); n++ {
@@ -37,6 +38,12 @@ func readDotenv(path string) (map[string]string, error) {
 		if k = strings.TrimSpace(k); k == "" || strings.ContainsAny(k, " \t") {
 			return nil, fmt.Errorf("envision: %s:%d: invalid key", path, n)
 		}
+		// The later line would silently win, as with a repeated map key. The key is a name, not
+		// a secret, so it is named.
+		if first, dup := lines[k]; dup {
+			return nil, fmt.Errorf("envision: %s:%d: key %s repeats line %d", path, n, k, first)
+		}
+		lines[k] = n
 		if t := strings.TrimSpace(v); len(t) > 0 && (t[0] == '"' || t[0] == '\'') {
 			end := strings.IndexByte(t[1:], t[0])
 			if end < 0 {

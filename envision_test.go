@@ -282,6 +282,14 @@ func TestDotenvLongLine(t *testing.T) {
 	}
 }
 
+// A key set on two lines is an error naming both lines, not a silent override.
+func TestDotenvRepeatedKey(t *testing.T) {
+	_, err := readDotenv(writeFile(t, "DB_HOST=prod.db\nX=1\nexport DB_HOST=localhost\n"))
+	if err == nil || !strings.Contains(err.Error(), ":3: key DB_HOST repeats line 1") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func writeFile(t *testing.T, s string) string {
 	p := filepath.Join(t.TempDir(), ".env")
 	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {

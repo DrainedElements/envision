@@ -150,8 +150,10 @@ TOKEN=abc#123               # "#" without a space before it is part of the value
 API_KEY=                    # empty: a comment right after "=" is still a comment
 ```
 
-A key that is empty or contains spaces, a quote with no closing quote, or text after the closing
-quote other than a comment (`"ab\"cd"`, `"a"b`) is an error, with the line number.
+A key that is empty or contains spaces, a key set on two lines, a quote with no closing quote, or
+text after the closing quote other than a comment (`"ab\"cd"`, `"a"b`) is an error, with the
+line number. Unlike a shell, a later line does not override an earlier one; to override a file
+value on one machine, set the variable in the real environment.
 Not supported: escape sequences, multi-line values.
 
 ### Source
