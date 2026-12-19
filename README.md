@@ -128,6 +128,8 @@ skipped, so an option added only sometimes can stay `nil`.
 
 Joined to every name with `_`. Nested `prefix` tags add to it: `Prefix("APP")` plus `prefix:"DB"`
 reads `APP_DB_HOST`. A trailing underscore is fine: `Prefix("APP_")` reads the same names.
+The prefix is used as written, so `Prefix("app")` reads `app_HOST`; write it in upper case, or
+use `RenameAll`, to keep names in one case.
 
 ### RenameAll
 
@@ -199,6 +201,7 @@ them, so keep such values out of a `.env` file you share with them.
 Escapes are not read either. Other tools turn `\n` inside double quotes into a newline, so a
 backslash inside double quotes is an error; write `'a\nb'` to keep it as text. Unquoted values
 keep backslashes as written: `DIR=C:\data`.
+
 Not supported: variable expansion, escape sequences, multi-line values.
 
 ### Source
