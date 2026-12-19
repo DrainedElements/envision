@@ -872,4 +872,55 @@ func TestVariantDocs(t *testing.T) {
 	if err != nil || n.Mode.Retry.Backoff.Fixed == nil || n.Mode.Retry.Backoff.Fixed.Every != 5 {
 		t.Errorf("nested: %+v %v", n, err)
 	}
+	nv, err := Usage[nested]()
+	if err != nil || nv[len(nv)-1].Names[0] != "FIXED_EVERY" || nv[len(nv)-1].Variant != "retry > fixed" {
+		t.Errorf("nested usage: %+v %v", nv, err)
+	}
+
+	// Setup mistakes inside a set fail whichever variant is chosen.
+	type plainField struct {
+		Store struct {
+			Local   *docLocal     `variant:"local"`
+			Timeout time.Duration `default:"5s"`
+		} `default:"local"`
+	}
+	if _, err := Load[plainField](); err == nil || !strings.Contains(err.Error(), ".Timeout: a variant set only holds variant fields") {
+		t.Errorf("plain field in set: %v", err)
+	}
+	type duplicate struct {
+		Store struct {
+			S3  *docS3    `variant:"s3"`
+			GCS *docLocal `variant:"S3"` // matching ignores case, so this collides
+		} `default:"s3"`
+	}
+	if _, err := Load[duplicate](); err == nil || !strings.Contains(err.Error(), `variant name "S3" is used twice`) {
+		t.Errorf("duplicate name: %v", err)
+	}
+	type unexported struct {
+		Store struct {
+			local *docLocal `variant:"local"` // reflect cannot set it: an error, not a panic
+		} `default:"local"`
+	}
+	if _, err := Load[unexported](); err == nil || !strings.Contains(err.Error(), ".local: variant field must be exported") {
+		t.Errorf("unexported variant: %v", err)
+	}
+	type skipped struct {
+		Store struct {
+			Local *docLocal `variant:"local"`
+			note  string    // unexported and env:"-" fields are skipped, as everywhere else
+			Extra string    `env:"-"`
+		} `default:"local"`
+	}
+	if c, err := Load[skipped](); err != nil || c.Store.Local == nil {
+		t.Errorf("skipped fields: %+v %v", c, err)
+	}
+	type embedded struct {
+		Store struct {
+			docLocal        // embedded, even unexported, loads elsewhere: here it would not, so it is an error
+			S3       *docS3 `variant:"s3"`
+		} `default:"s3"`
+	}
+	if _, err := Load[embedded](); err == nil || !strings.Contains(err.Error(), ".docLocal: a variant set only holds variant fields") {
+		t.Errorf("embedded struct in set: %v", err)
+	}
 }

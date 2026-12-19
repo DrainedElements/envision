@@ -178,7 +178,7 @@ type Config struct {
 ```
 
 - The plain name wins when both are set.
-- A trailing newline in the file is dropped; anything else is kept as is.
+- Trailing newlines (`\n`, `\r\n`) in the file are dropped; anything else is kept as is.
 - Fallback names, prefixes and `RenameAll` apply: `env:"A,B"` accepts `A`, `A_FILE`, `B`, `B_FILE`.
 - `NAME_FILE` can be set in a `.env` file too.
 - An unreadable file is an error that names `NAME_FILE` but not the path.
@@ -355,7 +355,8 @@ type Config struct {
 | `S3.Bucket` | `APP_STORE_S3_BUCKET` |
 
 `noprefix:"true"` inside a variant drops all of them, as anywhere else. `Usage` lists the
-variables of every variant, each marked with the names that select it.
+variables of every variant, each marked with the names that select it (`retry > fixed` for a
+variant inside a variant).
 
 ### A variant with no settings
 
@@ -387,6 +388,10 @@ func (s Storage) Validate() error {
 - Any struct with a `variant` tag on a field is a variant set. Every variant field must be a
   pointer to a struct. A field that is not is an error, whichever variant is chosen.
 - `variant:"a,b"` lists the values that select it; an empty `variant:""` uses the field name.
+  A name used by two variants is an error, as the second could never be chosen.
+- A variant set holds only variant fields. A plain field in it would never be loaded, so it is an
+  error; put shared settings next to the set instead. Unexported fields and fields tagged
+  `env:"-"` are skipped, as everywhere else; an embedded struct is a plain field here too. A variant field itself must be exported.
 - A variant set must be a value field. `*Storage` is an error, and so is `Load[Storage]()`,
   as there is no variable to select with.
 - An unknown value is an error. The default applies only when the variable is unset, and a

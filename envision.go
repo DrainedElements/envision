@@ -43,7 +43,7 @@
 // A field without a default must be set and not empty, unless it is a pointer, which stays
 // nil when unset; default:"" allows an empty value. A file:"true" field can instead read its
 // value from the file NAME_FILE names, as Docker and Kubernetes secrets are delivered; the
-// plain name wins, and a trailing newline is dropped.
+// plain name wins, and trailing newlines are dropped.
 //
 // Slices read "a,b,c", maps read "k1=v1,k2=v2", time.Duration reads "5s", and []byte holds
 // the text as is. Types implementing [encoding.TextUnmarshaler] parse themselves, and
@@ -265,7 +265,7 @@ type Var struct {
 	Default    string   // the default value, if HasDefault
 	HasDefault bool
 	Required   bool   // no default and not a pointer
-	Variant    string // for variables inside a variant: the selecting value names, else ""
+	Variant    string // inside a variant: the names that select it, "outer > inner" when nested; else ""
 }
 
 // Usage lists every variable a T reads, without reading any, for help text or a .env.example
@@ -553,8 +553,19 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 	for i := range t.NumField() {
 		vf := t.Field(i)
 		names, isVariant := vf.Tag.Lookup("variant")
-		if !isVariant {
+		// Skipped as everywhere else; an embedded struct is not, since elsewhere it would load.
+		if !isVariant && ((!vf.IsExported() && !vf.Anonymous) || vf.Tag.Get("env") == "-") {
 			continue
+		}
+		if !isVariant {
+			// It would never be loaded: only the chosen variant is.
+			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: a variant set only holds variant fields, move shared settings next to it", t, vf.Name))
+			return
+		}
+		if !vf.IsExported() {
+			// reflect cannot set it, so loading it would panic.
+			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant field must be exported", t, vf.Name))
+			return
 		}
 		if vf.Type.Kind() != reflect.Pointer || vf.Type.Elem().Kind() != reflect.Struct {
 			l.errs = append(l.errs, fmt.Errorf("envision: %s.%s: variant field must be a pointer to a struct", t, vf.Name))
@@ -565,6 +576,11 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 		}
 		for _, n := range strings.Split(names, ",") {
 			n = strings.TrimSpace(n)
+			if slices.ContainsFunc(options, func(o string) bool { return strings.EqualFold(o, n) }) {
+				// The first match wins, so a second variant with this name could never be chosen.
+				l.errs = append(l.errs, fmt.Errorf("envision: %s: variant name %q is used twice", t, n))
+				return
+			}
 			options = append(options, n)
 			if match < 0 && strings.EqualFold(n, raw) {
 				match = i
@@ -585,6 +601,9 @@ func (l *loader) loadVariant(f reflect.StructField, v reflect.Value, prefix stri
 				names = vf.Name
 			}
 			l.variant = names
+			if outerVariant != "" {
+				l.variant = outerVariant + " > " + names // a nested variant needs the outer choice too
+			}
 			l.loadStruct(reflect.New(vf.Type.Elem()).Elem(), join(prefix, vf.Tag.Get("prefix")))
 		}
 		l.variant = outerVariant
