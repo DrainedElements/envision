@@ -191,8 +191,9 @@ API_KEY=                    # empty: a comment right after "=" is still a commen
 
 A key that is empty or contains spaces or quotes, a key set on two lines, a quote with no closing
 quote, or text after the closing quote other than a comment (`'ab\'cd'`, `"a"b`) is an error, with
-the line number. Every bad line is reported at once. Unlike a shell, a later line does not override an earlier one; to override a file
-value on one machine, set the variable in the real environment.
+the line number. Every bad line is reported at once. Unlike a shell, a later line does not
+override an earlier one; to override a file value on one machine, set the variable in the real
+environment.
 
 `${NAME}` is not expanded. Other tools (Docker Compose, godotenv) would expand it, so outside
 single quotes it is an error rather than a silently wrong value; write `'${NAME}'` to keep it as
@@ -539,8 +540,10 @@ envision: WORKERS: strconv.ParseInt: invalid syntax
 envision: DB_HOST is not set
 envision: DB_USER is empty
 envision: MODE: value is not one of dev,prod
+envision: WORKERS (default): strconv.ParseInt: invalid syntax
 ```
 
+`(default)` marks a problem with the `default` tag, not with the environment.
 A mistake in the options, such as one given twice, is reported alone, before any variable is read.
 The same problem with a variable read by several fields, such as a shared `LOG_LEVEL` left unset, is listed once.
 
