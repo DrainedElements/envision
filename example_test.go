@@ -216,6 +216,7 @@ func ExampleDotenv() {
 		return
 	}
 	os.Setenv("PORT", "6543")
+	defer os.Unsetenv("PORT")
 
 	type Config struct {
 		Host string
