@@ -519,7 +519,7 @@ func (l *loader) lookupField(f reflect.StructField, keys, fileKeys []string) (ke
 				if err != nil {
 					// The path is the variable's value, so it stays out of the message; the reason does not hold it.
 					msg := "cannot read file"
-					if pe, ok := errors.AsType[*fs.PathError](err); ok {
+					if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
 						msg += ": " + pe.Err.Error()
 					}
 					return fileKeys[i], "", true, quiet{msg, err}

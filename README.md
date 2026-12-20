@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/DrainedElements/envision/actions/workflows/ci.yml/badge.svg)](https://github.com/DrainedElements/envision/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/DrainedElements/envision.svg)](https://pkg.go.dev/github.com/DrainedElements/envision)
-[![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8)](go.mod)
+[![Go 1.23+](https://img.shields.io/badge/go-1.23%2B-00ADD8)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Load environment variables into Go structs with struct tags. Every problem is reported at once,
@@ -16,7 +16,7 @@ not just the first.
 go get github.com/DrainedElements/envision
 ```
 
-Requires Go 1.26 or later. No dependencies outside the standard library.
+Requires Go 1.23 or later. No dependencies outside the standard library.
 
 ## Why envision
 
