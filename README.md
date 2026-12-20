@@ -236,7 +236,8 @@ type Config struct {
 - `NAME_FILE` can be set in a `.env` file too. A relative path is read from the folder the program
   runs in, not the `.env` file's folder, so prefer absolute paths.
 - An unreadable file is an error that names `NAME_FILE` and the reason, but not the path:
-  `DB_PASSWORD_FILE: cannot read file: permission denied`.
+  `DB_PASSWORD_FILE: cannot read file: permission denied`. An empty `NAME_FILE=` is an error
+  too: `DB_PASSWORD_FILE is empty, unset it or give a file path`.
 
 It is opt-in because many programs already use names like `LOG_FILE` for other things.
 

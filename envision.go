@@ -501,8 +501,10 @@ func (l *loader) keys(f reflect.StructField, prefix string) (keys, fileKeys []st
 	return keys, fileKeys
 }
 
+var errEmptyPath = errors.New("empty NAME_FILE path")
+
 // lookupField finds the raw value of f from its variable names, then its default.
-// ok is false when neither exists; err is set when a NAME_FILE file cannot be read.
+// ok is false when neither exists; err is set when a NAME_FILE path is empty or its file cannot be read.
 func (l *loader) lookupField(f reflect.StructField, keys, fileKeys []string) (key, raw string, ok bool, err error) {
 	// Every name in the real environment before any name in the .env file, so a variable set on
 	// the machine always beats the file, whatever the order of fallback names.
@@ -515,6 +517,9 @@ func (l *loader) lookupField(f reflect.StructField, keys, fileKeys []string) (ke
 				continue
 			}
 			if path, ok := get(fileKeys[i]); ok {
+				if path == "" {
+					return fileKeys[i], "", true, errEmptyPath
+				}
 				b, err := os.ReadFile(path)
 				if err != nil {
 					// The path is the variable's value, so it stays out of the message; the reason does not hold it.
@@ -585,6 +590,9 @@ func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (
 	// "  " would split into an empty list, so for a slice or map it is as empty as "".
 	empty := raw == "" || !parsed && (isList(v.Type()) || isMap(v.Type())) && strings.TrimSpace(raw) == ""
 	switch {
+	case err == errEmptyPath:
+		// Not "is empty", which an empty file already reports.
+		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty, unset it or give a file path", key))
 	case err != nil:
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
 	case !found:

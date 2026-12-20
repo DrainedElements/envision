@@ -1146,8 +1146,13 @@ func TestFileTagErrors(t *testing.T) {
 		t.Fatalf("os error should stay in the chain: %v", err)
 	}
 
+	t.Setenv("DB_PASSWORD_FILE", "")
+	if _, err = Load[cfg](); err == nil || err.Error() != "envision: DB_PASSWORD_FILE is empty, unset it or give a file path" {
+		t.Fatalf("empty path: %v", err)
+	}
+
 	t.Setenv("DB_PASSWORD_FILE", writeFile(t, "\n")) // an empty secret is still empty
-	if _, err = Load[cfg](); err == nil || !strings.Contains(err.Error(), "DB_PASSWORD_FILE is empty") {
+	if _, err = Load[cfg](); err == nil || err.Error() != "envision: DB_PASSWORD_FILE is empty" {
 		t.Fatalf("empty file: %v", err)
 	}
 }
