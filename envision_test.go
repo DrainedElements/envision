@@ -1181,26 +1181,37 @@ func TestEmptyValues(t *testing.T) {
 		Name    string   `default:"n"`
 		Comment *string  // optional: empty is a value
 		Tags    []string `default:"a"`
+		Opt     *string  `default:"o"`
+		Empty   []string `default:""`
 	}
 	t.Setenv("HOST", "")
 	t.Setenv("PORT", "")
 	t.Setenv("NOTE", "")
 	t.Setenv("NAME", "")
 	t.Setenv("COMMENT", "")
-	t.Setenv("TAGS", "") // set but empty beats the default: an empty list
+	t.Setenv("TAGS", "")
+	t.Setenv("OPT", "")
+	t.Setenv("EMPTY", "")
 	_, err := Load[cfg]()
 	if err == nil {
 		t.Fatal("want errors")
 	}
-	want := "envision: HOST is empty\nenvision: PORT is empty"
+	// A non-empty default means empty is a mistake (HOST=${HOST} with HOST unset), as without one.
+	want := "envision: HOST is empty\nenvision: PORT is empty\n" +
+		"envision: NAME is empty, unset it to use the default\n" +
+		"envision: TAGS is empty, unset it to use the default\n" +
+		"envision: OPT is empty, unset it to use the default"
 	if err.Error() != want {
 		t.Fatalf("got\n%v\nwant\n%v", err, want)
 	}
 
 	t.Setenv("HOST", "h")
 	t.Setenv("PORT", "1")
+	os.Unsetenv("NAME") // t.Setenv above restores them after the test
+	os.Unsetenv("TAGS")
+	os.Unsetenv("OPT")
 	c, err := Load[cfg]()
-	if err != nil || c.Note != "" || c.Name != "" || c.Comment == nil || *c.Comment != "" || len(c.Tags) != 0 {
+	if err != nil || c.Note != "" || c.Name != "n" || c.Comment == nil || *c.Comment != "" || len(c.Tags) != 1 || c.Opt == nil || *c.Opt != "o" || len(c.Empty) != 0 {
 		t.Fatalf("got %+v, %v", c, err)
 	}
 }
@@ -1360,7 +1371,7 @@ func TestVariantDocs(t *testing.T) {
 	for env, want := range map[string]string{
 		"s3":  "envision: S3_BUCKET is not set",
 		"nfs": "envision: STORAGE: value matches no variant of local, disk, s3, Off",
-		"":    "envision: STORAGE is empty",
+		"":    "envision: STORAGE is empty, unset it to use the default",
 	} {
 		if _, err := load(map[string]string{"STORAGE": env}); err != want {
 			t.Errorf("STORAGE=%q: got %q, want %q", env, err, want)

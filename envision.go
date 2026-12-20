@@ -14,7 +14,8 @@
 //	cfg, err := envision.Load[Config](envision.Prefix("APP"), envision.Dotenv(".env"))
 //
 // A field without an env tag reads its name in SCREAMING_SNAKE_CASE (DatabaseURL reads
-// DATABASE_URL). A field without a default must be set and not empty, unless it is a pointer.
+// DATABASE_URL). A field without a default must be set, unless it is a pointer. A set value
+// must not be empty, unless the field is a pointer without a default or has default:"".
 // [MustLoad] panics instead of returning an error, and [Usage] lists every variable a struct
 // reads. The options are [Prefix], [Dotenv], [Source], [RenameAll] and [Parser].
 //
@@ -238,7 +239,8 @@ type loader struct {
 // Load fills a T from the environment and returns it. T must be a struct; its fields are
 // read as the package doc and the README describe (tags, names, values, variants).
 //
-// A field without a default must be set and not empty, unless it is a pointer. Load returns
+// A field without a default must be set, unless it is a pointer. A set value must not be
+// empty, unless the field is a pointer without a default or has default:"". Load returns
 // every problem at once, joined with errors.Join, and the zero T if there is any; messages
 // never include values. A mistake in the options is reported alone, before any variable is
 // read. With [Dotenv], real environment variables win over the file.
@@ -585,7 +587,7 @@ func tried(keys, fileKeys []string) []string {
 func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (key, raw string, ok bool) {
 	keys, fileKeys := l.keys(f, prefix)
 	key, raw, found, err := l.lookupField(f, keys, fileKeys)
-	_, hasDefault := f.Tag.Lookup("default")
+	def, hasDefault := f.Tag.Lookup("default")
 	_, parsed := f.Tag.Lookup("parse")
 	// "  " would split into an empty list, so for a slice or map it is as empty as "".
 	empty := raw == "" || !parsed && (isList(v.Type()) || isMap(v.Type())) && strings.TrimSpace(raw) == ""
@@ -600,8 +602,11 @@ func (l *loader) lookup(f reflect.StructField, v reflect.Value, prefix string) (
 			l.errs = append(l.errs, fmt.Errorf("envision: %s is not set", strings.Join(tried(keys, fileKeys), " or ")))
 		}
 	case empty && v.Kind() != reflect.Pointer && !hasDefault:
-		// Set but empty (DB_HOST=) is almost always a deployment mistake; default:"" allows it.
+		// Set but empty (DB_HOST=) is almost always a deployment mistake; default:"" or a pointer allows it.
 		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty", key))
+	case empty && def != "":
+		// HOST=${HOST} in Compose with HOST unset: the default was meant, so "" would be silently wrong.
+		l.errs = append(l.errs, fmt.Errorf("envision: %s is empty, unset it to use the default", key))
 	default:
 		return key, raw, true
 	}
@@ -713,20 +718,16 @@ func (l *loader) loadField(name string, f reflect.StructField, v reflect.Value, 
 	}
 }
 
-// fail reports err for the value raw of f, read from key. An empty variable gets its own message:
-// PORT= skips the default, and a parse or oneof error alone would not say so.
+// fail reports err for the value raw of f, read from key. An empty pointer gets its own message:
+// PORT= on a *int could be left nil, and a parse or oneof error alone would not say so.
 func (l *loader) fail(f reflect.StructField, key, raw string, err error) {
-	def, hasDefault := f.Tag.Lookup("default")
-	// default:"" would fail the same way, so unsetting would not help: the plain error says more.
-	if raw != "" || hasDefault && def == "" {
+	// With default:"" unsetting would fail the same way, so the plain error says more. A
+	// non-empty default never gets here empty: lookup reports it.
+	if _, hasDefault := f.Tag.Lookup("default"); raw != "" || hasDefault {
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
 		return
 	}
-	hint := "use the default"
-	if !hasDefault {
-		hint = "leave it nil" // only a pointer gets here without a default
-	}
-	l.errs = append(l.errs, quiet{fmt.Sprintf("envision: %s is empty, unset it to %s", key, hint), err})
+	l.errs = append(l.errs, quiet{fmt.Sprintf("envision: %s is empty, unset it to leave it nil", key), err})
 }
 
 // validateItems runs Validate on each item of a slice and each key and value of a map, so

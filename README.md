@@ -23,8 +23,8 @@ Requires Go 1.23 or later. No dependencies outside the standard library.
 - **Every problem at once.** A deploy with three bad variables fails once, listing all three.
 - **No secrets in errors.** Messages name the variable, never its value, even when a parser
   would quote it.
-- **Strict by default.** A required variable that is set but empty (`DB_HOST=`) is an error,
-  not a silent `""`.
+- **Strict by default.** A variable that is set but empty (`DB_HOST=`) is an error, not a
+  silent `""`, unless the field allows empty with `default:""` or is a pointer without a default.
 - **Secrets from files.** `file:"true"` also accepts `NAME_FILE=/run/secrets/name`, as Docker
   and Kubernetes deliver secrets.
 - **Easy to test.** `Source(map)` loads from a map instead of the process environment.
@@ -87,8 +87,9 @@ Rules:
 
   Use an `env` tag when a derived name is not what you want: `` GitHubToken string `env:"GITHUB_TOKEN"` ``.
 - A field without a `default` is required, unless it is a pointer. Required also means not empty:
-  `HOST=` fails with `HOST is empty`. Add `default:""` to a field that may be empty. See
-  [Empty values](#empty-values) for the details.
+  `HOST=` fails with `HOST is empty`. A field with a default may not be empty either: `HOST=`
+  fails with `HOST is empty, unset it to use the default`. Add `default:""` to a field that may
+  be empty. See [Empty values](#empty-values) for the details.
 - Unexported fields and fields tagged `env:"-"` are skipped. An unexported field with an
   envision tag (`` dbURL string `env:"DB_URL"` ``) is an error, as Go does not let envision set it.
 
@@ -172,7 +173,7 @@ cfg, err := envision.Load[Config](dotenv)
 | in the real environment and the file | the real environment's |
 | only in the file | the file's |
 | in neither | the `default` tag; without one, a required field fails |
-| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value of a field that allows empty (`default:""` or a pointer) and whose type parses empty text, such as a string |
+| set but empty in the real environment (`NAME=`) | empty: it counts as set, so the file is not read. Use this to blank out a file value of a field that allows empty (`default:""`, or a pointer without a default) and whose type parses empty text, such as a string. Any other field fails |
 
 With fallback names (`env:"PORT,HTTP_PORT"`), every name is tried in the real environment before
 any name in the file: `HTTP_PORT` set on the machine beats `PORT` in the file.
@@ -294,8 +295,11 @@ level would be split with the same separator. Use a type with `UnmarshalText` fo
 - An empty value must still parse: that works for strings, `[]byte`, slices and maps, but not
   for numbers, durations or most `UnmarshalText` types, so `PORT=` on a `*int` is an error, not
   `nil`: `PORT is empty, unset it to leave it nil`.
-- Set but empty counts as set, so a default does not apply: `PORT=` on an `int` with
-  `default:"8080"` is an error, not 8080: `PORT is empty, unset it to use the default`.
+- Set but empty counts as set, so a default does not apply. A field with a non-empty default,
+  pointer or not, is an error instead of 8080 or `""`: `PORT=` or `HOST=` with a default gives
+  `PORT is empty, unset it to use the default`. This catches `HOST=${HOST}` in Docker Compose
+  with `HOST` unset on the machine. Only `default:""`, or a pointer without a default, lets a
+  field be empty.
 - For a slice or map, a value of only spaces is as empty as `""`.
 
 ### Whitespace
@@ -492,7 +496,7 @@ func (s Storage) Validate() error {
   empty `sep`, an unregistered parser) shows up only when that variant is chosen. `Usage` checks
   every variant: call `Usage[Config]()` in a test to catch them all.
 - An unknown value is an error. The default applies only when the variable is unset, and a
-  value set to empty is an error (`STORAGE is empty`).
+  value set to empty is an error (`STORAGE is empty, unset it to use the default`).
 - The selector takes `env`, `default`, `file`, `prefix` and `noprefix`; `oneof` or `sep` on it
   is an error, since the variant names already are the allowed values.
 - Variants can hold variant sets of their own, but not the set they belong to, directly or

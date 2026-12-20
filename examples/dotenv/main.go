@@ -3,7 +3,7 @@
 //
 //	cd examples/dotenv && go run .                     // user and name from the file, port from the default
 //	cd examples/dotenv && DB_USER=override go run .    // the real environment beats the file
-//	cd examples/dotenv && DB_NAME= go run .            // set but empty also beats the file
+//	cd examples/dotenv && DB_NAME= go run .            // set but empty beats the file, but is an error: DB_NAME has a default
 //	cd examples/dotenv && DB_PORT=6543 go run .        // the real environment beats a default too
 package main
 
