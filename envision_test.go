@@ -1207,13 +1207,15 @@ func TestEmptyNotParsed(t *testing.T) {
 		Retries *int
 		Mode    string `oneof:"dev,prod" default:"dev"`
 		Zero    int    `default:""` // a bad default stays a parse error: unsetting would not help
+		Level   string `oneof:"low,high" default:""`
 	}
-	_, err := Load[cfg](Source(map[string]string{"PORT": "", "TIMEOUT": "", "RETRIES": "", "MODE": ""}))
+	_, err := Load[cfg](Source(map[string]string{"PORT": "", "TIMEOUT": "", "RETRIES": "", "MODE": "", "LEVEL": ""}))
 	want := "envision: PORT is empty, unset it to use the default\n" +
 		"envision: TIMEOUT is empty, unset it to use the default\n" +
 		"envision: RETRIES is empty, unset it to leave it nil\n" +
 		"envision: MODE is empty, unset it to use the default\n" +
-		"envision: ZERO (default): strconv.ParseInt: invalid syntax"
+		"envision: ZERO (default): strconv.ParseInt: invalid syntax\n" +
+		"envision: LEVEL: value is not one of low,high"
 	if err == nil || err.Error() != want {
 		t.Fatalf("got\n%v\nwant\n%v", err, want)
 	}

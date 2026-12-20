@@ -708,12 +708,14 @@ func (l *loader) loadField(name string, f reflect.StructField, v reflect.Value, 
 // fail reports err for the value raw of f, read from key. An empty variable gets its own message:
 // PORT= skips the default, and a parse or oneof error alone would not say so.
 func (l *loader) fail(f reflect.StructField, key, raw string, err error) {
-	if raw != "" || strings.HasSuffix(key, " (default)") {
+	def, hasDefault := f.Tag.Lookup("default")
+	// default:"" would fail the same way, so unsetting would not help: the plain error says more.
+	if raw != "" || hasDefault && def == "" {
 		l.errs = append(l.errs, fmt.Errorf("envision: %s: %w", key, err))
 		return
 	}
 	hint := "use the default"
-	if _, ok := f.Tag.Lookup("default"); !ok {
+	if !hasDefault {
 		hint = "leave it nil" // only a pointer gets here without a default
 	}
 	l.errs = append(l.errs, quiet{fmt.Sprintf("envision: %s is empty, unset it to %s", key, hint), err})
